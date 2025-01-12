@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package ds;
+
+// Zpráva pro přiřazení (distribuování) práce
+message WorkRequest {
+    string sender_id = 1;     
+    int64 work_amount = 2;    
+}
+
+// Odpověď na zprávu s prací
+message WorkReply {
+    bool accepted = 1;        
+    string message = 2;       
+}
+
+// Žádost o práci
+message AskForWorkRequest {
+    string sender_id = 1;
+}
+
+// Odpověď na žádost o práci
+message AskForWorkReply {
+    bool has_work = 1;        
+    int64 new_work_amount = 2;
+}
+
+// ACK zpráva (potvrzení) pro Dijkstra–Scholten
+message AckMessage {
+    string sender_id = 1;
+    // Může se hodit třeba "count" kolik se potvrzuje,
+    // ale my budeme vždy posílat ack jako "jedno" potvrzení.
+    // Pro obecnější implementaci by se to dalo rozšířit.
+}
+
+// Odpověď na ACK
+message AckReply {
+    bool success = 1;
+}
+
+// gRPC služba
+service DSService {
+
+    // Uzel volá SendWork, aby delegoval práci jinému uzlu
+    rpc SendWork(WorkRequest) returns (WorkReply);
+
+    // Uzel volá AskForWork, aby zjistil, zda soused nemá ještě práci
+    rpc AskForWork(AskForWorkRequest) returns (AskForWorkReply);
+
+    // Uzel (dítě) posílá Ack rodiči, aby snížil jeho "outstanding" v DS
+    rpc Ack(AckMessage) returns (AckReply);
+}

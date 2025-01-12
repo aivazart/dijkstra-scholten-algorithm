@@ -1,1 +1,8 @@
+.DS_Store
 venv
+__pychache__
+commands.txt
+*.log
+ds_pb2.py
+ds_pb2_grpc.py
+commands.txt
