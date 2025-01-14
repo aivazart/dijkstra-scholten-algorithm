@@ -1,8 +1,7 @@
 .DS_Store
 venv
-__pychache__
+__pycache__
 *.log
 ds_pb2.py
 ds_pb2_grpc.py
 commands.txt
-./distributed_node/__pycache__

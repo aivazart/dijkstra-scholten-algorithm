@@ -1,5 +1,3 @@
-# main.py
-
 import sys
 import time
 import logging
@@ -20,33 +18,33 @@ def serve_grpc(node):
     ds_pb2_grpc.add_DSServiceServicer_to_server(DSServiceServicer(node), server)
     server.add_insecure_port(f"[::]:{node.grpc_port}")
     server.start()
-    logging.info(f"[{node.node_id}] gRPC server spuštěn na portu {node.grpc_port}")
+    logging.info(f"[{node.node_id}] gRPC server started on port {node.grpc_port}")
     server.wait_for_termination()
 
 
 def serve_rest(node):
     app = create_app(node)
-    logging.info(f"[{node.node_id}] REST API spuštěno na portu {node.rest_port}")
+    logging.info(f"[{node.node_id}] REST API started on port {node.rest_port}")
     app.run(host="0.0.0.0", port=node.rest_port, use_reloader=False)
 
 
 def cli_loop(node):
-    print("Zadej příkaz (help pro nápovědu):")
+    print("Enter command (help for assistance):")
     while True:
         cmd = input("> ").strip().split()
         if not cmd:
             continue
 
         if cmd[0] == "help":
-            print("Dostupné příkazy:")
-            print("  neighbors             - vypíše sousedy")
-            print("  start <amount>        - spustí výpočet s daným množstvím práce (iniciátor)")
-            print("  join <id> <ip> <port> - přidá souseda")
-            print("  leave <id>            - odebere souseda")
-            print("  kill                  - simuluje kill (uzel nereaguje)")
-            print("  revive                - uzel znovu oživí")
-            print("  setdelay <sec>        - nastaví zpoždění (s)")
-            print("  exit                  - ukončí CLI (uzel ale běží dál)")
+            print("Available commands:")
+            print("  neighbors             - list neighbors")
+            print("  start <amount>        - start computation with the given amount of work (initiator)")
+            print("  join <id> <ip> <port> - add a neighbor")
+            print("  leave <id>            - remove a neighbor")
+            print("  kill                  - simulate kill (node does not respond)")
+            print("  revive                - revive the node")
+            print("  setdelay <sec>        - set delay (seconds)")
+            print("  exit                  - exit CLI (node continues to run)")
             continue
 
         if cmd[0] == "neighbors":
@@ -67,7 +65,7 @@ def cli_loop(node):
                 continue
             n_id, ip, port = cmd[1], cmd[2], cmd[3]
             node.neighbors[n_id] = (ip, port)
-            logging.info(f"Manuální join: {n_id} -> {ip}:{port}")
+            logging.info(f"Manual join: {n_id} -> {ip}:{port}")
             continue
 
         if cmd[0] == "leave":
@@ -77,12 +75,12 @@ def cli_loop(node):
             n_id = cmd[1]
             if n_id in node.neighbors:
                 del node.neighbors[n_id]
-                logging.info(f"Manuální leave: {n_id}")
+                logging.info(f"Manual leave: {n_id}")
             continue
 
         if cmd[0] == "kill":
             node.killed = True
-            logging.warning("Node killed (simulace).")
+            logging.warning("Node killed (simulation).")
             continue
 
         if cmd[0] == "revive":
@@ -96,14 +94,14 @@ def cli_loop(node):
                 continue
             d = float(cmd[1])
             node.delay = d
-            logging.info(f"Delay nastaven na {d} s")
+            logging.info(f"Delay set to {d} s")
             continue
 
         if cmd[0] == "exit":
-            print("Ukončuji CLI smyčku.")
+            print("Exiting CLI loop.")
             break
 
-        print("Neznámý příkaz. Napiš 'help'.")
+        print("Unknown command. Type 'help'.")
 
 
 if __name__ == "__main__":
@@ -117,7 +115,7 @@ if __name__ == "__main__":
     )
 
     if len(sys.argv) < 3:
-        print("Použití: python main.py <grpc_port> <rest_port> [<node_id>]")
+        print("Usage: python main.py <grpc_port> <rest_port> [<node_id>]")
         sys.exit(1)
 
     grpc_port = int(sys.argv[1])
@@ -127,17 +125,13 @@ if __name__ == "__main__":
     ip = "0.0.0.0"
     node = DistributedNode(ip, grpc_port, rest_port, node_id=node_id)
 
-    # Spuštění gRPC serveru
     t_grpc = threading.Thread(target=serve_grpc, args=(node,), daemon=True)
     t_grpc.start()
 
-    # Spuštění REST serveru
     t_rest = threading.Thread(target=serve_rest, args=(node,), daemon=True)
     t_rest.start()
 
-    # Spuštění hlavní smyčky uzlu
     t_main = threading.Thread(target=node.main_loop, daemon=True)
     t_main.start()
 
-    # CLI (v main threadu)
     cli_loop(node)

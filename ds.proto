@@ -5,7 +5,7 @@ package ds;
 message WorkRequest {
   string sender_id = 1;
   int64 work_amount = 2;
-  // NEW: track which DS round
+  // track which DS round
   int64 round_id = 3; 
 }
 
@@ -23,7 +23,6 @@ message AskForWorkRequest {
 message AskForWorkReply {
   bool has_work = 1;
   int64 new_work_amount = 2;
-  // optional round_id = 3 if you want the reply to also carry it
 }
 
 message AckMessage {

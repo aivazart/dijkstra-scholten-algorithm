@@ -1,5 +1,3 @@
-# distributed_node/node.py
-
 import time
 import logging
 import random
@@ -14,32 +12,24 @@ class DistributedNode:
         self.ip = ip
         self.grpc_port = grpc_port
         self.rest_port = rest_port
-        self.current_round_id = 0 # track local DS round
+        self.current_round_id = 0
 
-        # Default node ID if not given
         self.node_id = node_id if node_id else f"{ip}:{grpc_port}"
 
-        # Known neighbors
         self.neighbors = {}
 
-        # Delay (sec) for simulated network
         self.delay = 0.0
 
-        # Killed => no response
         self.killed = False
 
-        # Local “work” left to do
         self.local_work_amount = 0
 
         # ---- Dijkstra–Scholten variables ----
         self.parent_id = None
-        # child_outstanding[child_id] = how many acks we expect
         self.child_outstanding = {}
-        # If I'm initiator, outstanding_self tracks how many acks I owe myself
         self.outstanding_self = 0
         self.is_initiator = False
 
-        # “Global end” flags
         self.terminated = False
         self.terminated_global = False
 
@@ -64,7 +54,6 @@ class DistributedNode:
     # DS: on receive (work)
     # -------------------------------------------------------------------------
     def dijkstra_scholten_on_receive(self, sender_id):
-        # If we had terminated but now see new work, treat as new DS round
         if self.terminated_global:
             self.reset_ds_for_new_round()
 
@@ -78,7 +67,6 @@ class DistributedNode:
     # DS: on ack
     # -------------------------------------------------------------------------
     def dijkstra_scholten_on_ack(self, child_id):
-        # If we had terminated but see new ack => might be leftover from old run
         if self.terminated_global:
             logging.debug(f"[{self.node_id}] seeing ack but was in old run -> reset DS now")
             self.reset_ds_for_new_round()
@@ -113,7 +101,7 @@ class DistributedNode:
                 self.outstanding_self -= 1
                 logging.debug(f"[{self.node_id}] outstanding_self -> {self.outstanding_self}")
                 if self.outstanding_self == 0:
-                    logging.info(f"[{self.node_id}] Detekován GLOBÁLNÍ KONEC (DS).")
+                    logging.info(f"[{self.node_id}] DETECTED GLOBAL TERMINATION (DS).")
                     self.terminated = True
                     self.terminated_global = True
             else:
@@ -136,12 +124,11 @@ class DistributedNode:
                 time.sleep(self.delay)
                 ack_msg = ds_pb2.AckMessage(
                     sender_id=self.node_id,
-                    round_id=self.current_round_id  # <--- important
+                    round_id=self.current_round_id
                 )
                 stub.Ack(ack_msg)
         except Exception as e:
             logging.error(f"[{self.node_id}] send_ack_to_parent error: {e}")
-
 
     # -------------------------------------------------------------------------
     # Send work => DS on_send + gRPC
@@ -163,12 +150,11 @@ class DistributedNode:
                 req = ds_pb2.WorkRequest(
                     sender_id=self.node_id,
                     work_amount=amount,
-                    round_id=self.current_round_id  # <--- important
+                    round_id=self.current_round_id
                 )
                 stub.SendWork(req)
         except Exception as e:
             logging.error(f"[{self.node_id}] send_work error: {e}")
-
 
     # -------------------------------------------------------------------------
     # ask_for_work => from neighbors
@@ -187,16 +173,15 @@ class DistributedNode:
                     time.sleep(self.delay)
                     req = ds_pb2.AskForWorkRequest(
                         sender_id=self.node_id,
-                        round_id=self.current_round_id  # <--- important
+                        round_id=self.current_round_id
                     )
                     reply = stub.AskForWork(req)
                     if reply.has_work:
                         self.local_work_amount += reply.new_work_amount
-                        logging.info(f"[{self.node_id}] Dostal jsem {reply.new_work_amount} práce od {neigh_id}")
+                        logging.info(f"[{self.node_id}] Received {reply.new_work_amount} work from {neigh_id}")
                         self.dijkstra_scholten_on_receive(neigh_id)
             except Exception as e:
                 logging.error(f"[{self.node_id}] ask_for_work => error: {e}")
-
 
     # -------------------------------------------------------------------------
     # main_loop
@@ -208,24 +193,21 @@ class DistributedNode:
                 continue
 
             if self.terminated_global:
-                # In simplest approach, do nothing more
                 time.sleep(1)
                 continue
 
             if self.local_work_amount > 0:
-                logging.info(f"[{self.node_id}] Zpracovávám práci: {self.local_work_amount} s zbývá")
+                logging.info(f"[{self.node_id}] Processing work: {self.local_work_amount} remaining")
                 time.sleep(1)
                 self.local_work_amount -= 1
 
-                # If child => ack parent each “porce”
                 if not self.is_initiator:
                     self.send_ack_to_parent()
 
-                # Possibly delegate
                 if self.local_work_amount > 2 and self.neighbors:
                     child_id = random.choice(list(self.neighbors.keys()))
                     self.local_work_amount -= 1
-                    logging.debug(f"[{self.node_id}] deleguji 1 práci => {child_id}")
+                    logging.debug(f"[{self.node_id}] Delegating 1 work => {child_id}")
                     self.send_work(child_id, 1)
 
                 if self.local_work_amount == 0:
@@ -233,7 +215,6 @@ class DistributedNode:
                     self.ask_for_work_from_neighbors()
                     self.check_termination()
             else:
-                # local_work_amount=0 => just periodically check or ask
                 time.sleep(1)
 
     # -------------------------------------------------------------------------
@@ -242,14 +223,13 @@ class DistributedNode:
     def start_work(self, amount):
         self.reset_ds_for_new_round()
 
-        # Bump the round ID for each new DS round
         self.current_round_id += 1
         self.is_initiator = True
         self.outstanding_self = 1
         self.local_work_amount = amount
 
-        logging.info(f"[{self.node_id}] Startuji výpočet (round={self.current_round_id}) "
-                    f"s {amount} s práce (iniciátor)")
+        logging.info(f"[{self.node_id}] Starting computation (round={self.current_round_id}) "
+                    f"with {amount} units of work (initiator)")
 
     # -------------------------------------------------------------------------
     # Helper: reset DS for brand-new round (this method can also be called
@@ -263,4 +243,3 @@ class DistributedNode:
         self.is_initiator = False
         self.terminated = False
         self.terminated_global = False
-

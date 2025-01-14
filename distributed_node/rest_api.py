@@ -1,5 +1,3 @@
-# distributed_node/rest_api.py
-
 import logging
 from flask import Flask, request, jsonify
 
@@ -18,7 +16,7 @@ def join_node():
     port = data["port"]
 
     global_node.neighbors[new_node_id] = (ip, port)
-    logging.info(f"[{global_node.node_id}] Přidávám souseda: {new_node_id} -> {ip}:{port}")
+    logging.info(f"[{global_node.node_id}] Adding neighbor: {new_node_id} -> {ip}:{port}")
     return jsonify({"status": "ok"}), 200
 
 
@@ -28,7 +26,7 @@ def leave_node():
     leaving_node_id = data["node_id"]
     if leaving_node_id in global_node.neighbors:
         del global_node.neighbors[leaving_node_id]
-        logging.info(f"[{global_node.node_id}] Odebírám souseda: {leaving_node_id}")
+        logging.info(f"[{global_node.node_id}] Removing neighbor: {leaving_node_id}")
         return jsonify({"status": "ok"}), 200
     else:
         return jsonify({"status": "fail", "message": "not found"}), 404
@@ -37,14 +35,14 @@ def leave_node():
 @app.route("/kill", methods=["POST"])
 def kill_node():
     global_node.killed = True
-    logging.warning(f"[{global_node.node_id}] Node byl KILLED.")
+    logging.warning(f"[{global_node.node_id}] Node has been KILLED.")
     return jsonify({"status": "ok"}), 200
 
 
 @app.route("/revive", methods=["POST"])
 def revive_node():
     global_node.killed = False
-    logging.info(f"[{global_node.node_id}] Node byl REVIVED.")
+    logging.info(f"[{global_node.node_id}] Node has been REVIVED.")
     return jsonify({"status": "ok"}), 200
 
 
@@ -53,7 +51,7 @@ def set_delay():
     data = request.json
     delay = float(data["delay"])
     global_node.delay = delay
-    logging.info(f"[{global_node.node_id}] Nastavuji delay = {delay} s")
+    logging.info(f"[{global_node.node_id}] Setting delay = {delay} s")
     return jsonify({"status": "ok"}), 200
 
 
