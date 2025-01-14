@@ -1,27 +1,24 @@
-pip3 install grpcio grpcio-tools flask requests
+## Nainstalujte závislosti a vygenerujte kód pro komunikaci:
+(pip3 install grpcio grpcio-tools flask requests)
+pip3 freeze > requirements.txt
 python3 -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. ds.proto
 
-## gRPC poběží na portu 50051, REST API na 5000, ID bude "node1"
+## Spusťte servery na různých portech (např. 50051, 50052, 50053, 50054, 50055) a s různými jmény (např. node1, node2, node3, node4, node5):
 ```bash
-python3 main.py 50051 5010 "node1" 
+python3 main.py 50051 5011 "node1" 
+python3 main.py 50052 5012 "node2"
+python3 main.py 50053 5013 "node3"
+python3 main.py 50054 5014 "node4"
+python3 main.py 50055 5015 "node5"
 ```
 
-## Spusťte další uzly (v dalších terminálech / na dalších strojích):
-```bash
-python3 main.py 50052 5011 "node2"
-python3 main.py 50053 5012 "node3"
-python3 main.py 50054 5013 "node4"
-python3 main.py 50055 5014 "node5"
-```
-
-## Propojte je (kruh, úplný graf, ...), např. v CLI uzlu node1:
+## Propojte je - kruh, např. v CLI pomocí:
 ```bash
 > join node1 127.0.0.1 50051
 > join node2 127.0.0.1 50052
 > join node3 127.0.0.1 50053
 > join node4 127.0.0.1 50054
 > join node5 127.0.0.1 50055
-(Podle toho, kde běží uzly a na jakých IP/portech).
 ```
 
 ## Spusťte výpočet z libovolného uzlu (iniciátor):
