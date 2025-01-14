@@ -5,3 +5,4 @@ __pychache__
 ds_pb2.py
 ds_pb2_grpc.py
 commands.txt
+./distributed_node/__pycache__
