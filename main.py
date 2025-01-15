@@ -44,6 +44,7 @@ def cli_loop(node):
             print("  kill                  - simulate kill (node does not respond)")
             print("  revive                - revive the node")
             print("  setdelay <sec>        - set delay (seconds)")
+            print("  vars                  - print DefIn, DefOut, Others, Parent, Init")
             print("  exit                  - exit CLI (node continues to run)")
             continue
 
@@ -95,6 +96,15 @@ def cli_loop(node):
             d = float(cmd[1])
             node.delay = d
             logging.info(f"Delay set to {d} s")
+            continue
+
+        if cmd[0] == "vars":
+            print("Current variable state:")
+            print(f"  DefIn  = {node.DefIn}")
+            print(f"  DefOut = {node.DefOut}")
+            print(f"  Others = {node.Others}")
+            print(f"  Parent = {node.Parent}")
+            print(f"  Init   = {node.Init}")
             continue
 
         if cmd[0] == "exit":

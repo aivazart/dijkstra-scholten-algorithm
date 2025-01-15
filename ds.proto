@@ -2,40 +2,31 @@ syntax = "proto3";
 
 package ds;
 
-message WorkRequest {
+// MESSAGE
+message MessageRequest {
   string sender_id = 1;
-  int64 work_amount = 2;
-  // track which DS round
-  int64 round_id = 3; 
+  int64 work_amount = 2; // some quantity of "work" or request
 }
 
-message WorkReply {
+message MessageReply {
   bool accepted = 1;
   string message = 2;
 }
 
-message AskForWorkRequest {
+// SIGNAL
+message SignalMessage {
   string sender_id = 1;
-  // round ID
-  int64 round_id = 2;
 }
 
-message AskForWorkReply {
-  bool has_work = 1;
-  int64 new_work_amount = 2;
-}
-
-message AckMessage {
-  string sender_id = 1;
-  int64 round_id = 2; // DS round ID
-}
-
-message AckReply {
+message SignalReply {
   bool success = 1;
 }
 
+// gRPC service
 service DSService {
-  rpc SendWork(WorkRequest) returns (WorkReply);
-  rpc AskForWork(AskForWorkRequest) returns (AskForWorkReply);
-  rpc Ack(AckMessage) returns (AckReply);
+  // "MESSAGE" = request => We'll rename "SendMessage"
+  rpc SendMessage(MessageRequest) returns (MessageReply);
+
+  // "SIGNAL" = response => We'll rename "SendSignal"
+  rpc SendSignal(SignalMessage) returns (SignalReply);
 }

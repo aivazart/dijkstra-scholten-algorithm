@@ -8,238 +8,157 @@ import ds_pb2_grpc
 
 
 class DistributedNode:
+    """
+    The main "node" logic using:
+      - DefIn, DefOut, Others, Parent, Init
+      - local_work_amount
+      - possible neighbor usage
+    """
+
     def __init__(self, ip, grpc_port, rest_port, node_id=None):
         self.ip = ip
         self.grpc_port = grpc_port
         self.rest_port = rest_port
-        self.current_round_id = 0
-
         self.node_id = node_id if node_id else f"{ip}:{grpc_port}"
 
+        # dictionary { node_id: (ip, port) }
         self.neighbors = {}
-
         self.delay = 0.0
-
         self.killed = False
 
+        # local "work"
         self.local_work_amount = 0
 
-        # ---- Dijkstra–Scholten variables ----
-        self.parent_id = None
-        self.child_outstanding = {}
-        self.outstanding_self = 0
-        self.is_initiator = False
+        # The "Dijkstra–style" variables:
+        self.DefIn = 0
+        self.DefOut = 0
+        self.Others = set()
+        self.Parent = None
+        self.Init = False
 
-        self.terminated = False
-        self.terminated_global = False
+    def init_variables(self):
+        logging.debug(f"[{self.node_id}] init_variables => DefIn=0, DefOut=0, Others={{}}, Parent=None, Init=false")
+        self.DefIn = 0
+        self.DefOut = 0
+        self.Others.clear()
+        self.Parent = None
+        self.Init = False
 
-    # -------------------------------------------------------------------------
-    # For a brand-new DS round, if I'm initiator
-    # -------------------------------------------------------------------------
-    def set_initiator(self):
-        self.is_initiator = True
-        self.outstanding_self = 1
-        self.parent_id = None
-        logging.debug(f"[{self.node_id}] set_initiator => is_initiator=True, outstanding_self=1")
+    def start_work(self, amount):
+        """
+        "sending MESSAGE to j do { starting task - initiator } => DefIn=1, Init=true
+        """
+        self.init_variables()
+        self.local_work_amount = amount
+        self.DefIn = 1
+        self.Init = True
+        logging.info(f"[{self.node_id}] Start work => DefIn=1, Init=true, local_work={amount}")
 
-    # -------------------------------------------------------------------------
-    # DS: on send
-    # -------------------------------------------------------------------------
-    def dijkstra_scholten_on_send(self, child_id):
-        old_val = self.child_outstanding.get(child_id, 0)
-        self.child_outstanding[child_id] = old_val + 1
-        logging.debug(f"[{self.node_id}] dijkstra_scholten_on_send({child_id}): {old_val} -> {old_val+1}")
-
-    # -------------------------------------------------------------------------
-    # DS: on receive (work)
-    # -------------------------------------------------------------------------
-    def dijkstra_scholten_on_receive(self, sender_id):
-        if self.terminated_global:
-            self.reset_ds_for_new_round()
-
-        if self.parent_id is None and not self.is_initiator:
-            self.parent_id = sender_id
-            logging.debug(f"[{self.node_id}] on_receive => parent_id={sender_id}")
-        else:
-            logging.debug(f"[{self.node_id}] on_receive => no change (parent_id={self.parent_id})")
-
-    # -------------------------------------------------------------------------
-    # DS: on ack
-    # -------------------------------------------------------------------------
-    def dijkstra_scholten_on_ack(self, child_id):
-        if self.terminated_global:
-            logging.debug(f"[{self.node_id}] seeing ack but was in old run -> reset DS now")
-            self.reset_ds_for_new_round()
-            
-
-        if child_id in self.child_outstanding:
-            old_val = self.child_outstanding[child_id]
-            new_val = old_val - 1
-            self.child_outstanding[child_id] = new_val
-            logging.debug(f"[{self.node_id}] on_ack({child_id}): {old_val} -> {new_val}")
-            if new_val <= 0:
-                del self.child_outstanding[child_id]
-        else:
-            logging.debug(f"[{self.node_id}] on_ack({child_id}): child not in child_outstanding")
-
-        self.check_termination()
-
-    # -------------------------------------------------------------------------
-    # DS: check_termination
-    # -------------------------------------------------------------------------
-    def check_termination(self):
-        if self.terminated_global:
+    def send_message(self, j, work_amount=1):
+        """
+        "sending MESSAGE => possible if DefIn>0 => DefOut++"
+        """
+        if self.DefIn <= 0:
+            logging.debug(f"[{self.node_id}] Can't send MESSAGE => DefIn=0 => ignoring.")
             return
 
-        logging.debug(
-            f"[{self.node_id}] check_termination => local_work={self.local_work_amount}, "
-            f"child_out={self.child_outstanding}, is_initiator={self.is_initiator}, "
-            f"outstanding_self={self.outstanding_self}"
-        )
-        if self.local_work_amount == 0 and not self.child_outstanding:
-            if self.is_initiator:
-                self.outstanding_self -= 1
-                logging.debug(f"[{self.node_id}] outstanding_self -> {self.outstanding_self}")
-                if self.outstanding_self == 0:
-                    logging.info(f"[{self.node_id}] DETECTED GLOBAL TERMINATION (DS).")
-                    self.terminated = True
-                    self.terminated_global = True
-            else:
-                self.send_ack_to_parent()
+        # DefOut++
+        self.DefOut += 1
+        logging.debug(f"[{self.node_id}] (MESSAGE) to {j} => DefOut={self.DefOut}")
 
-    # -------------------------------------------------------------------------
-    # DS: ack to parent
-    # -------------------------------------------------------------------------
-    def send_ack_to_parent(self):
-        if self.parent_id is None or self.killed:
-            return
-        if self.parent_id not in self.neighbors:
+        if j not in self.neighbors:
+            logging.debug(f"[{self.node_id}] neighbor {j} not found => cannot send.")
             return
 
-        logging.debug(f"[{self.node_id}] send_ack_to_parent => {self.parent_id}")
-        ip, port = self.neighbors[self.parent_id]
+        (ip, port) = self.neighbors[j]
         try:
             with grpc.insecure_channel(f"{ip}:{port}") as channel:
                 stub = ds_pb2_grpc.DSServiceStub(channel)
                 time.sleep(self.delay)
-                ack_msg = ds_pb2.AckMessage(
-                    sender_id=self.node_id,
-                    round_id=self.current_round_id
-                )
-                stub.Ack(ack_msg)
+                req = ds_pb2.MessageRequest(sender_id=self.node_id, work_amount=work_amount)
+                stub.SendMessage(req)
         except Exception as e:
-            logging.error(f"[{self.node_id}] send_ack_to_parent error: {e}")
+            logging.error(f"[{self.node_id}] error sending MESSAGE to {j}: {e}")
 
-    # -------------------------------------------------------------------------
-    # Send work => DS on_send + gRPC
-    # -------------------------------------------------------------------------
-    def send_work(self, child_id, amount):
-        if self.killed or self.terminated_global:
-            return
+    def send_signal_to_others(self):
+        """
+        "sending SIGNAL to Others => possible if (DefIn>1), pick Oth from Others => DefIn--
+        => receiving node => DefOut--
+        """
+        while self.DefIn > 1 and self.Others:
+            Oth = self.Others.pop()
+            self.DefIn -= 1
+            logging.debug(f"[{self.node_id}] (SIGNAL) to Oth={Oth}, DefIn => {self.DefIn}, removed from Others")
 
-        if child_id not in self.neighbors:
-            return
+            if Oth in self.neighbors:
+                (ip, port) = self.neighbors[Oth]
+                try:
+                    with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                        stub = ds_pb2_grpc.DSServiceStub(channel)
+                        time.sleep(self.delay)
+                        sig = ds_pb2.SignalMessage(sender_id=self.node_id)
+                        stub.SendSignal(sig)
+                except Exception as e:
+                    logging.error(f"[{self.node_id}] error sending SIGNAL to {Oth}: {e}")
 
-        self.dijkstra_scholten_on_send(child_id)
-        ip, port = self.neighbors[child_id]
-        try:
-            logging.debug(f"[{self.node_id}] send_work => {child_id}, amount={amount}")
-            with grpc.insecure_channel(f"{ip}:{port}") as channel:
-                stub = ds_pb2_grpc.DSServiceStub(channel)
-                time.sleep(self.delay)
-                req = ds_pb2.WorkRequest(
-                    sender_id=self.node_id,
-                    work_amount=amount,
-                    round_id=self.current_round_id
-                )
-                stub.SendWork(req)
-        except Exception as e:
-            logging.error(f"[{self.node_id}] send_work error: {e}")
+    def send_signal_to_parent(self):
+        """
+        "sending SIGNAL to Parent => DefIn=DefIn-1 => possible if (DefIn=1 && DefOut=0 && Parent)
+        """
+        if (self.DefIn == 1) and (self.DefOut == 0) and (self.Parent is not None):
+            self.DefIn -= 1
+            logging.debug(f"[{self.node_id}] (SIGNAL) to Parent={self.Parent}, DefIn => {self.DefIn}")
 
-    # -------------------------------------------------------------------------
-    # ask_for_work => from neighbors
-    # -------------------------------------------------------------------------
-    def ask_for_work_from_neighbors(self):
-        if self.killed or self.terminated_global:
-            return
+            if self.Parent in self.neighbors:
+                (ip, port) = self.neighbors[self.Parent]
+                try:
+                    with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                        stub = ds_pb2_grpc.DSServiceStub(channel)
+                        time.sleep(self.delay)
+                        sig = ds_pb2.SignalMessage(sender_id=self.node_id)
+                        stub.SendSignal(sig)
+                except Exception as e:
+                    logging.error(f"[{self.node_id}] error sending SIGNAL to Parent={self.Parent}: {e}")
 
-        for neigh_id, (ip, port) in self.neighbors.items():
-            if self.killed or self.terminated_global:
-                return
-            try:
-                logging.debug(f"[{self.node_id}] ask_for_work => {neigh_id}")
-                with grpc.insecure_channel(f"{ip}:{port}") as channel:
-                    stub = ds_pb2_grpc.DSServiceStub(channel)
-                    time.sleep(self.delay)
-                    req = ds_pb2.AskForWorkRequest(
-                        sender_id=self.node_id,
-                        round_id=self.current_round_id
-                    )
-                    reply = stub.AskForWork(req)
-                    if reply.has_work:
-                        self.local_work_amount += reply.new_work_amount
-                        logging.info(f"[{self.node_id}] Received {reply.new_work_amount} work from {neigh_id}")
-                        self.dijkstra_scholten_on_receive(neigh_id)
-            except Exception as e:
-                logging.error(f"[{self.node_id}] ask_for_work => error: {e}")
+            # If DefIn is now 0 => remove parent
+            if self.DefIn == 0:
+                self.Parent = None
+                logging.debug(f"[{self.node_id}] => Parent set to None (DefIn=0 after signal to parent)")
 
-    # -------------------------------------------------------------------------
-    # main_loop
-    # -------------------------------------------------------------------------
     def main_loop(self):
         while True:
             if self.killed:
                 time.sleep(1)
                 continue
 
-            if self.terminated_global:
-                time.sleep(1)
-                continue
-
+            # If we have local work
             if self.local_work_amount > 0:
-                logging.info(f"[{self.node_id}] Processing work: {self.local_work_amount} remaining")
+                logging.info(f"[{self.node_id}] Doing local work => {self.local_work_amount} left.")
                 time.sleep(1)
                 self.local_work_amount -= 1
 
-                if not self.is_initiator:
-                    self.send_ack_to_parent()
+                # Non-initiator => signal parent each portion
+                if not self.Init:
+                    self.send_signal_to_parent()
 
-                if self.local_work_amount > 2 and self.neighbors:
-                    child_id = random.choice(list(self.neighbors.keys()))
-                    self.local_work_amount -= 1
-                    logging.debug(f"[{self.node_id}] Delegating 1 work => {child_id}")
-                    self.send_work(child_id, 1)
+                # Possibly send new MESSAGES if local_work>2 and we have neighbors
+                if (self.local_work_amount > 2) and (len(self.neighbors) > 0) and (self.DefIn > 0):
+                    # We keep distributing even if DefIn=1 (i.e. the initiator can keep distributing)
+                    neighbor_id = random.choice(list(self.neighbors.keys()))
+                    logging.debug(f"[{self.node_id}] Delegating 1 work => {neighbor_id}")
+                    self.send_message(neighbor_id, 1)
 
-                if self.local_work_amount == 0:
-                    logging.debug(f"[{self.node_id}] main_loop => local_work=0 => ask_for_work + check_term")
-                    self.ask_for_work_from_neighbors()
-                    self.check_termination()
             else:
+                # local_work_amount == 0 => systematically send signals to Others if (DefIn>1)
+                self.send_signal_to_others()
+
+                # Then possibly signal parent if (DefIn=1 && DefOut=0)
+                self.send_signal_to_parent()
+
+                # if initiator => check for termination
+                if self.Init and (self.DefOut == 0) and (self.DefIn == 1) and (self.local_work_amount == 0):
+                    logging.info(f"[{self.node_id}] *** GLOBAL TERMINATION DETECTED ***")
+                    self.Init = False
+                    self.DefIn = 0
+
                 time.sleep(1)
-
-    # -------------------------------------------------------------------------
-    # start_work => new DS round if I'm initiator
-    # -------------------------------------------------------------------------
-    def start_work(self, amount):
-        self.reset_ds_for_new_round()
-
-        self.current_round_id += 1
-        self.is_initiator = True
-        self.outstanding_self = 1
-        self.local_work_amount = amount
-
-        logging.info(f"[{self.node_id}] Starting computation (round={self.current_round_id}) "
-                    f"with {amount} units of work (initiator)")
-
-    # -------------------------------------------------------------------------
-    # Helper: reset DS for brand-new round (this method can also be called
-    # if we detect new work after we've previously ended)
-    # -------------------------------------------------------------------------
-    def reset_ds_for_new_round(self):
-        logging.debug(f"[{self.node_id}] Reset DS for new round")
-        self.parent_id = None
-        self.child_outstanding.clear()
-        self.outstanding_self = 0
-        self.is_initiator = False
-        self.terminated = False
-        self.terminated_global = False

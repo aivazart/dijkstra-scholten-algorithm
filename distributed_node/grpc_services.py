@@ -4,71 +4,80 @@ import ds_pb2
 import ds_pb2_grpc
 
 class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
+    """
+    gRPC service implementation to handle:
+      - SendMessage (the "MESSAGE")
+      - SendSignal (the "SIGNAL")
+    """
+
     def __init__(self, node):
         self.node = node
 
-    def SendWork(self, request, context):
+    def SendMessage(self, request, context):
+        """
+        receiving MESSAGE from j => application request
+
+        If node.DefIn == 0 and not node.Init => this node sets Parent=j
+        otherwise => add j into Others
+        node.DefIn++
+
+        Also treat 'work_amount' as local usage
+        """
         sender_id = request.sender_id
-        round_id = request.round_id
-
-        if round_id > self.node.current_round_id:
-            logging.debug(f"[{self.node.node_id}] Newer round {round_id} > {self.node.current_round_id}, resetting DS")
-            self.node.reset_ds_for_new_round()
-            self.node.current_round_id = round_id
-
-        elif round_id < self.node.current_round_id:
-            logging.debug(f"[{self.node.node_id}] Old round {round_id} < {self.node.current_round_id}, ignoring message.")
-            return ds_pb2.WorkReply(accepted=False, message="Old round, ignoring")
-
-        if self.node.killed:
-            return ds_pb2.WorkReply(accepted=False, message="Node is killed")
-
-        time.sleep(self.node.delay)
-
         work_amount = request.work_amount
-        logging.info(f"[{self.node.node_id}] Accepted {work_amount} work from {sender_id}")
 
-        self.node.local_work_amount += work_amount
-        self.node.dijkstra_scholten_on_receive(sender_id)
-
-        return ds_pb2.WorkReply(accepted=True, message="Work accepted")
-
-
-    def AskForWork(self, request, context):
         if self.node.killed:
-            return ds_pb2.AskForWorkReply(has_work=False, new_work_amount=0)
+            return ds_pb2.MessageReply(accepted=False, message="Node is killed")
 
         time.sleep(self.node.delay)
+        logging.info(f"[{self.node.node_id}] MESSAGE from {sender_id} (work_amount={work_amount})")
 
-        sender_id = request.sender_id
-        logging.info(f"[{self.node.node_id}] Work request from {sender_id}")
-
-        if self.node.local_work_amount > 2:
-            give = self.node.local_work_amount // 2
-            self.node.local_work_amount -= give
-            logging.info(f"[{self.node.node_id}] Transferring {give} work to node {sender_id}")
-            return ds_pb2.AskForWorkReply(has_work=True, new_work_amount=give)
+        # If DefIn==0 and I'm not initiator => Parent=j
+        if self.node.DefIn == 0 and not self.node.Init:
+            self.node.Parent = sender_id
+            logging.debug(f"[{self.node.node_id}] => Parent={sender_id}")
         else:
-            return ds_pb2.AskForWorkReply(has_work=False, new_work_amount=0)
+            self.node.Others.add(sender_id)
+            logging.debug(f"[{self.node.node_id}] => Others += {sender_id}")
 
-    def Ack(self, request, context):
+        self.node.DefIn += 1
+        logging.debug(f"[{self.node.node_id}] => DefIn={self.node.DefIn}")
+
+        # "work_amount" is added to local usage
+        self.node.local_work_amount += work_amount
+
+        return ds_pb2.MessageReply(accepted=True, message="Message accepted")
+
+    def SendSignal(self, request, context):
+        """
+        receiving SIGNAL from j => application response
+          => DefOut-- 
+          => if (Init && DefOut=0 && DefIn=1 && local_work=0) => term
+        """
         sender_id = request.sender_id
-        round_id = request.round_id
-
-        if round_id > self.node.current_round_id:
-            logging.debug(f"[{self.node.node_id}] Ack from a *newer* round => reset DS")
-            self.node.reset_ds_for_new_round()
-            self.node.current_round_id = round_id
-
-        elif round_id < self.node.current_round_id:
-            logging.debug(f"[{self.node.node_id}] Ack from *older* round => ignoring.")
-            return ds_pb2.AckReply(success=False)
 
         if self.node.killed:
-            return ds_pb2.AckReply(success=False)
+            return ds_pb2.SignalReply(success=False)
 
         time.sleep(self.node.delay)
-        logging.info(f"[{self.node.node_id}] ACK received from {sender_id}")
+        logging.info(f"[{self.node.node_id}] SIGNAL from {sender_id}")
 
-        self.node.dijkstra_scholten_on_ack(sender_id)
-        return ds_pb2.AckReply(success=True)
+        # DefOut--
+        if self.node.DefOut > 0:
+            self.node.DefOut -= 1
+            logging.debug(f"[{self.node.node_id}] => DefOut={self.node.DefOut} after decrement")
+        else:
+            logging.debug(f"[{self.node.node_id}] SIGNAL arrived but DefOut=0? (Ignoring)")
+
+        # if (Init && DefOut=0 && DefIn=1 && local_work=0) => global termination
+        if (
+            self.node.Init
+            and (self.node.DefOut == 0)
+            and (self.node.DefIn == 1)
+            and (self.node.local_work_amount == 0)
+        ):
+            logging.info(f"[{self.node.node_id}] *** GLOBAL TERMINATION DETECTED ***")
+            self.node.Init = False
+            self.node.DefIn = 0
+
+        return ds_pb2.SignalReply(success=True)
