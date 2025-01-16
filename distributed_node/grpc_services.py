@@ -49,6 +49,9 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         logging.debug(f"[{self.node.node_id}] => DefIn={self.node.DefIn}")
 
         self.node.local_work_amount += work_amount
+        logging.info(
+            f"[{self.node.node_id}] Current work amount={work_amount}"
+        )
         return ds_pb2.MessageReply(accepted=True, message="Message accepted")
 
     def SendSignal(self, request, context):

@@ -30,7 +30,7 @@ class DistributedNode:
         # local “work”
         self.local_work_amount = 0
 
-        # Dijkstra-like variables
+        # DS variables
         self.DefIn = 0
         self.DefOut = 0
         self.Others = set()
