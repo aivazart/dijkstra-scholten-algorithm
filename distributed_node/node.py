@@ -54,6 +54,14 @@ class DistributedNode:
         self.Parent = None
         self.Init = False
 
+    # Join neighbor
+    def join_neighbor(self, neighbor_id, ip, port):
+        if neighbor_id not in self.neighbors:
+            self.neighbors[neighbor_id] = (ip, port)
+            logging.info(f"[{self.node_id}] Joined neighbor {neighbor_id} at {ip}:{port}")
+        else:
+            logging.debug(f"[{self.node_id}] Neighbor {neighbor_id} already exists.")
+
     # Start work => set Init=true, with local_work
     def start_work(self, amount):
         if self.Init or self.DefIn > 0 or self.DefOut > 0 or self.local_work_amount > 0:
@@ -183,36 +191,37 @@ class DistributedNode:
                 time.sleep(self.work_power)  # Sleep work_power seconds per unit
                 self.local_work_amount -= 1
 
-                # If initiator, decide to delegate work based on number of neighbors
-                if self.Init:
-                    threshold = 3  # Minimum work left to consider distributing
-                    if (
-                        self.local_work_amount > threshold
-                        and len(self.neighbors) > 0
-                    ):
-                        num_partitions = len(self.neighbors) + 1  # Neighbors + self
-                        work_distribution = self.split_work(self.local_work_amount, num_partitions)
-                        logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
+                threshold = 3  # Minimum work left to consider distributing
 
-                        # Assign work to neighbors
-                        for i, neighbor_id in enumerate(self.neighbors):
-                            work_to_send = work_distribution[i]
-                            if work_to_send > 0:
-                                self.send_message(neighbor_id, work_to_send)
-                                logging.debug(
-                                    f"[{self.node_id}] Sent {work_to_send} work to {neighbor_id}"
-                                )
+                # Identify delegation neighbors (children) by excluding the parent
+                delegation_neighbors = [
+                    n for n in self.neighbors if n != self.Parent
+                ]
 
-                        # Keep remaining work with self
-                        work_to_keep = work_distribution[-1]
-                        self.local_work_amount = work_to_keep
-                        logging.debug(
-                            f"[{self.node_id}] Kept {work_to_keep} work units locally."
-                        )
+                # Check if delegation is possible
+                if (
+                    self.local_work_amount > threshold
+                    and len(delegation_neighbors) > 0
+                ):
+                    num_partitions = len(delegation_neighbors) + 1  # Children + self
+                    work_distribution = self.split_work(
+                        self.local_work_amount, num_partitions
+                    )
+                    logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
 
-                else:
-                    # If not initiator, send signals back to parent after processing
-                    pass  # Signals will be sent after all work is done
+                    # Assign work to delegation neighbors
+                    for i, neighbor_id in enumerate(delegation_neighbors):
+                        work_to_send = work_distribution[i]
+                        if work_to_send > 0:
+                            self.send_message(neighbor_id, work_to_send)
+                            # Removed duplicate logging here to prevent redundant logs
+
+                    # Keep remaining work with self
+                    work_to_keep = work_distribution[-1]
+                    self.local_work_amount = work_to_keep
+                    logging.debug(
+                        f"[{self.node_id}] Kept {work_to_keep} work units locally."
+                    )
 
             else:
                 # local_work=0 => send signals if DefIn > 0
