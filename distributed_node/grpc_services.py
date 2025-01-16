@@ -17,7 +17,7 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
 
     def SendMessage(self, request, context):
         """
-        receiving MESSAGE from j => application request
+        Receiving MESSAGE from j => application request
 
         If node.DefIn == 0 and not node.Init => node sets Parent=j
         otherwise => add j into node.Others
@@ -30,7 +30,7 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         if self.node.killed:
             return ds_pb2.MessageReply(accepted=False, message="Node is killed")
 
-        # optional delay
+        # Optional delay
         time.sleep(self.node.delay)
         logging.info(
             f"[{self.node.node_id}] MESSAGE from {sender_id}, amount={work_amount}"
@@ -45,20 +45,22 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
                 f"[{self.node.node_id}] => Others += {sender_id}"
             )
 
-        self.node.DefIn += 1
+        self.node.DefIn += 1  # Increment DefIn by one per message
         logging.debug(f"[{self.node.node_id}] => DefIn={self.node.DefIn}")
 
+        # "work_amount" is added to local usage
         self.node.local_work_amount += work_amount
         logging.info(
-            f"[{self.node.node_id}] Current work amount={work_amount}"
+            f"[{self.node.node_id}] Current work amount={self.node.local_work_amount}"
         )
         return ds_pb2.MessageReply(accepted=True, message="Message accepted")
 
     def SendSignal(self, request, context):
         """
-        receiving SIGNAL => application response
+        Receiving SIGNAL => application response
         => node.DefOut--
-        => if (Init && DefOut=0 && DefIn=1 && local_work_amount=0) => termination
+        => node.DefIn--
+        => if (Init && DefOut=0 && DefIn=0 && local_work_amount=0) => termination
         """
         sender_id = request.sender_id
 
@@ -71,25 +73,26 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         )
 
         # DefOut--
-        if self.node.DefOut > 0:
+        if self.node.DefOut >= 1:
             self.node.DefOut -= 1
             logging.debug(
-                f"[{self.node.node_id}] => DefOut={self.node.DefOut} after decrement"
+                f"[{self.node.node_id}] => DefOut={self.node.DefOut} after decrement by 1"
             )
         else:
             logging.debug(
                 f"[{self.node.node_id}] SIGNAL arrived but DefOut=0? Ignoring."
             )
 
-        # if (Init && DefOut=0 && DefIn=1 && local_work_amount=0) => global termination
+        # DefIn remains unchanged here; DefIn is managed by the sender when sending signals
+
+        # if (Init && DefOut=0 && DefIn=0 && local_work_amount=0) => termination
         if (
             self.node.Init
             and (self.node.DefOut == 0)
-            and (self.node.DefIn == 1)
+            and (self.node.DefIn == 0)
             and (self.node.local_work_amount == 0)
         ):
             logging.info(f"[{self.node.node_id}] *** GLOBAL TERMINATION DETECTED ***")
             self.node.Init = False
-            self.node.DefIn = 0
 
         return ds_pb2.SignalReply(success=True)

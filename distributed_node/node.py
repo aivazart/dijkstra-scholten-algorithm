@@ -14,6 +14,7 @@ class DistributedNode:
     Node logic with:
       - DefIn, DefOut, Others, Parent, Init
       - local_work_amount
+      - work_power: time per unit of work
       - neighbors / gRPC calls
     """
 
@@ -23,23 +24,25 @@ class DistributedNode:
         self.rest_port = rest_port
         self.node_id = node_id if node_id else f"{ip}:{grpc_port}"
 
-        self.neighbors = {}
+        self.neighbors = {}  # dict { node_id: (ip, port) }
         self.delay = 0.0
         self.killed = False
 
-        # local “work”
+        # Local work
         self.local_work_amount = 0
 
-        # DS variables
-        self.DefIn = 0
-        self.DefOut = 0
+        # Distributed System (DS) variables
+        self.DefIn = 0  # Counts incoming messages needing acknowledgment
+        self.DefOut = 0  # Counts outgoing messages needing acknowledgment
         self.Others = set()
         self.Parent = None
         self.Init = False
 
-    # -------------------------------------------------------------------------
+        # Work power: time per unit, set randomly at node start
+        self.work_power = random.choice([1, 2, 3, 4])  # seconds per unit
+        logging.info(f"[{self.node_id}] Work power set to {self.work_power} seconds per unit of work.")
+
     # Initialization
-    # -------------------------------------------------------------------------
     def init_variables(self):
         logging.debug(
             f"[{self.node_id}] init_variables => "
@@ -51,27 +54,23 @@ class DistributedNode:
         self.Parent = None
         self.Init = False
 
-    # -------------------------------------------------------------------------
-    # Start work => set DefIn=1, Init=true, with local_work
-    # -------------------------------------------------------------------------
+    # Start work => set Init=true, with local_work
     def start_work(self, amount):
+        if self.Init or self.DefIn > 0 or self.DefOut > 0 or self.local_work_amount > 0:
+            logging.error(f"[{self.node_id}] Cannot start new work. Current work is still in progress.")
+            return
         self.init_variables()
         self.local_work_amount = amount
-        self.DefIn = 1
         self.Init = True
         logging.info(
-            f"[{self.node_id}] Start work => DefIn=1, Init=true, local_work={amount}"
+            f"[{self.node_id}] Start work => Init=true, local_work={amount}"
         )
 
-    # -------------------------------------------------------------------------
-    # SendMessage => if DefIn>0 => DefOut++ => actual gRPC
-    # -------------------------------------------------------------------------
-    def send_message(self, j, work_amount=1):
-        if self.DefIn <= 0:
-            logging.debug(
-                f"[{self.node_id}] Can't send MESSAGE => DefIn=0 => ignoring."
-            )
-            return
+    # SendMessage => DefOut++ => actual gRPC call
+    def send_message(self, j, work_amount):
+        if self.DefOut <= 0:
+            # No need to send if DefOut is not tracking any outgoing messages
+            pass
 
         # DefOut++
         self.DefOut += 1
@@ -79,7 +78,7 @@ class DistributedNode:
 
         if j not in self.neighbors:
             logging.debug(
-                f"[{self.node_id}] neighbor {j} not found => cannot send."
+                f"[{self.node_id}] Neighbor {j} not found => cannot send."
             )
             return
 
@@ -93,16 +92,28 @@ class DistributedNode:
                 )
                 stub.SendMessage(req)
         except Exception as e:
-            logging.error(f"[{self.node_id}] error sending MESSAGE to {j}: {e}")
+            logging.error(
+                f"[{self.node_id}] Error sending MESSAGE to {j}: {e}"
+            )
+            # On failure, decrement DefOut as the message wasn't successfully sent
+            self.DefOut -= 1
+            logging.debug(f"[{self.node_id}] (MESSAGE) to {j} failed => DefOut={self.DefOut}")
 
-    # -------------------------------------------------------------------------
-    # SendSignal => if DefIn>1 => pick from Others => DefIn--
-    # => receiving side => DefOut--
-    # -------------------------------------------------------------------------
-    def send_signal_to_others(self):
-        while self.DefIn > 1 and self.Others:
+    # Split work evenly among neighbors and self
+    def split_work(self, total_work, num_partitions):
+        base = total_work // num_partitions
+        remainder = total_work % num_partitions
+        work_distribution = [base] * num_partitions
+        for i in range(remainder):
+            work_distribution[i] += 1
+        return work_distribution
+
+    # SendSignal => send signals to 'Others' and to Parent, decrement DefIn
+    def send_signals(self):
+        # Send signals to Others
+        while self.DefIn > 0 and self.Others:
             Oth = self.Others.pop()
-            self.DefIn -= 1
+            self.DefIn -= 1  # DefIn decremented by 1 per signal
             logging.debug(
                 f"[{self.node_id}] (SIGNAL) to {Oth}, DefIn => {self.DefIn}"
             )
@@ -113,22 +124,24 @@ class DistributedNode:
                     with grpc.insecure_channel(f"{ip}:{port}") as channel:
                         stub = ds_pb2_grpc.DSServiceStub(channel)
                         time.sleep(self.delay)
-                        sig = ds_pb2.SignalMessage(sender_id=self.node_id)
+                        sig = ds_pb2.SignalMessage(
+                            sender_id=self.node_id
+                        )
                         stub.SendSignal(sig)
                 except Exception as e:
                     logging.error(
-                        f"[{self.node_id}] error sending SIGNAL to {Oth}: {e}"
+                        f"[{self.node_id}] Error sending SIGNAL to {Oth}: {e}"
                     )
+                    # If signal fails to send, re-add to Others and increment DefIn back
+                    self.Others.add(Oth)
+                    self.DefIn += 1
+                    logging.debug(f"[{self.node_id}] (SIGNAL) to {Oth} failed => DefIn => {self.DefIn}")
 
-    # -------------------------------------------------------------------------
-    # send_signal_to_parent => if (DefIn=1 && DefOut=0 && Parent)
-    # -------------------------------------------------------------------------
-    def send_signal_to_parent(self):
-        if (self.DefIn == 1) and (self.DefOut == 0) and (self.Parent is not None):
-            self.DefIn -= 1
+        # Send signal to Parent if applicable
+        if self.DefIn > 0 and self.Parent is not None:
+            self.DefIn -= 1  # DefIn decremented by 1 per signal
             logging.debug(
-                f"[{self.node_id}] (SIGNAL) to Parent={self.Parent}, "
-                f"DefIn => {self.DefIn}"
+                f"[{self.node_id}] (SIGNAL) to Parent={self.Parent}, DefIn => {self.DefIn}"
             )
 
             if self.Parent in self.neighbors:
@@ -137,71 +150,85 @@ class DistributedNode:
                     with grpc.insecure_channel(f"{ip}:{port}") as channel:
                         stub = ds_pb2_grpc.DSServiceStub(channel)
                         time.sleep(self.delay)
-                        sig = ds_pb2.SignalMessage(sender_id=self.node_id)
+                        sig = ds_pb2.SignalMessage(
+                            sender_id=self.node_id
+                        )
                         stub.SendSignal(sig)
                 except Exception as e:
                     logging.error(
-                        f"[{self.node_id}] error sending SIGNAL to "
-                        f"Parent={self.Parent}: {e}"
+                        f"[{self.node_id}] Error sending SIGNAL to Parent={self.Parent}: {e}"
                     )
+                    # If signal fails to send, reassign Parent and increment DefIn back
+                    self.DefIn += 1
+                    logging.debug(f"[{self.node_id}] (SIGNAL) to Parent={self.Parent} failed => DefIn => {self.DefIn}")
 
+            # If DefIn reaches 0 after sending to Parent, unset Parent
             if self.DefIn == 0:
                 self.Parent = None
                 logging.debug(
-                    f"[{self.node_id}] => Parent set to None "
-                    f"(DefIn=0 after signal to parent)"
+                    f"[{self.node_id}] => Parent set to None (DefIn=0 after signal to parent)"
                 )
 
-    # -------------------------------------------------------------------------
-    # main_loop => do local work, occasionally send messages, signals
-    # -------------------------------------------------------------------------
+    # Main loop => do local work, occasionally send messages, signals
     def main_loop(self):
         while True:
             if self.killed:
                 time.sleep(1)
                 continue
 
-            # If we have local work => process 1 unit per second
+            # If we have local work => process 1 unit
             if self.local_work_amount > 0:
                 logging.info(
                     f"[{self.node_id}] Doing local work => {self.local_work_amount} left."
                 )
-                time.sleep(1)
+                time.sleep(self.work_power)  # Sleep work_power seconds per unit
                 self.local_work_amount -= 1
 
-                # If not initiator => signal parent each portion
-                if not self.Init:
-                    self.send_signal_to_parent()
+                # If initiator, decide to delegate work based on number of neighbors
+                if self.Init:
+                    threshold = 3  # Minimum work left to consider distributing
+                    if (
+                        self.local_work_amount > threshold
+                        and len(self.neighbors) > 0
+                    ):
+                        num_partitions = len(self.neighbors) + 1  # Neighbors + self
+                        work_distribution = self.split_work(self.local_work_amount, num_partitions)
 
-                # Possibly send new MESSAGES if local_work>2 and we have neighbors
-                if (
-                    self.local_work_amount > 2
-                    and self.DefIn > 0
-                    and len(self.neighbors) > 0
-                ):
-                    neighbor_id = random.choice(list(self.neighbors.keys()))
-                    logging.debug(
-                        f"[{self.node_id}] Delegating 1 work => {neighbor_id}"
-                    )
-                    self.send_message(neighbor_id, 1)
+                        # Assign work to neighbors
+                        for i, neighbor_id in enumerate(self.neighbors):
+                            work_to_send = work_distribution[i]
+                            if work_to_send > 0:
+                                self.send_message(neighbor_id, work_to_send)
+                                self.local_work_amount -= work_to_send
+                                logging.debug(
+                                    f"[{self.node_id}] Sent {work_to_send} work to {neighbor_id}"
+                                )
+
+                        # Keep remaining work with self
+                        work_to_keep = work_distribution[-1]
+                        self.local_work_amount += work_to_keep  # Already deducted above
+                        logging.debug(
+                            f"[{self.node_id}] Kept {work_to_keep} work units locally."
+                        )
+
+                else:
+                    # If not initiator, signal parent for each unit of work processed
+                    self.send_signals()
+
             else:
-                # local_work=0 => systematically send signals if we still have DefIn>1
-                self.send_signal_to_others()
+                # local_work=0 => send signals if DefIn > 0
+                self.send_signals()
 
-                # then possibly signal parent
-                self.send_signal_to_parent()
-
-                # if initiator => check for termination
+                # If initiator => check for termination
                 if (
                     self.Init
                     and (self.DefOut == 0)
-                    and (self.DefIn == 1)
+                    and (self.DefIn == 0)
                     and (self.local_work_amount == 0)
                 ):
                     logging.info(
                         f"[{self.node_id}] *** GLOBAL TERMINATION DETECTED ***"
                     )
                     self.Init = False
-                    self.DefIn = 0
 
                 time.sleep(1)
