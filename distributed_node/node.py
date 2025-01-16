@@ -68,19 +68,15 @@ class DistributedNode:
 
     # SendMessage => DefOut++ => actual gRPC call
     def send_message(self, j, work_amount):
-        if self.DefOut <= 0:
-            # No need to send if DefOut is not tracking any outgoing messages
-            pass
-
-        # DefOut++
-        self.DefOut += 1
-        logging.debug(f"[{self.node_id}] (MESSAGE) to {j} => DefOut={self.DefOut}")
-
         if j not in self.neighbors:
             logging.debug(
                 f"[{self.node_id}] Neighbor {j} not found => cannot send."
             )
             return
+
+        # DefOut++
+        self.DefOut += 1
+        logging.debug(f"[{self.node_id}] (MESSAGE) to {j} => DefOut={self.DefOut}")
 
         ip, port = self.neighbors[j]
         try:
@@ -91,6 +87,7 @@ class DistributedNode:
                     sender_id=self.node_id, work_amount=work_amount
                 )
                 stub.SendMessage(req)
+            logging.debug(f"[{self.node_id}] Sent {work_amount} work to {j}")
         except Exception as e:
             logging.error(
                 f"[{self.node_id}] Error sending MESSAGE to {j}: {e}"
@@ -128,6 +125,7 @@ class DistributedNode:
                             sender_id=self.node_id
                         )
                         stub.SendSignal(sig)
+                    logging.debug(f"[{self.node_id}] Sent SIGNAL to {Oth}")
                 except Exception as e:
                     logging.error(
                         f"[{self.node_id}] Error sending SIGNAL to {Oth}: {e}"
@@ -154,6 +152,7 @@ class DistributedNode:
                             sender_id=self.node_id
                         )
                         stub.SendSignal(sig)
+                    logging.debug(f"[{self.node_id}] Sent SIGNAL to Parent={self.Parent}")
                 except Exception as e:
                     logging.error(
                         f"[{self.node_id}] Error sending SIGNAL to Parent={self.Parent}: {e}"
@@ -199,20 +198,16 @@ class DistributedNode:
                             work_to_send = work_distribution[i]
                             if work_to_send > 0:
                                 self.send_message(neighbor_id, work_to_send)
-                                self.local_work_amount -= work_to_send
-                                logging.debug(
-                                    f"[{self.node_id}] Sent {work_to_send} work to {neighbor_id}"
-                                )
 
                         # Keep remaining work with self
                         work_to_keep = work_distribution[-1]
-                        self.local_work_amount += work_to_keep  # Already deducted above
+                        self.local_work_amount = work_to_keep
                         logging.debug(
                             f"[{self.node_id}] Kept {work_to_keep} work units locally."
                         )
 
                 else:
-                    # If not initiator, signal parent for each unit of work processed
+                    # If not initiator, send signals back to parent for each unit processed
                     self.send_signals()
 
             else:

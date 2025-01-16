@@ -59,7 +59,6 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         """
         Receiving SIGNAL => application response
         => node.DefOut--
-        => node.DefIn--
         => if (Init && DefOut=0 && DefIn=0 && local_work_amount=0) => termination
         """
         sender_id = request.sender_id
