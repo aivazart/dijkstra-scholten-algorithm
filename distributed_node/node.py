@@ -192,12 +192,16 @@ class DistributedNode:
                     ):
                         num_partitions = len(self.neighbors) + 1  # Neighbors + self
                         work_distribution = self.split_work(self.local_work_amount, num_partitions)
+                        logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
 
                         # Assign work to neighbors
                         for i, neighbor_id in enumerate(self.neighbors):
                             work_to_send = work_distribution[i]
                             if work_to_send > 0:
                                 self.send_message(neighbor_id, work_to_send)
+                                logging.debug(
+                                    f"[{self.node_id}] Sent {work_to_send} work to {neighbor_id}"
+                                )
 
                         # Keep remaining work with self
                         work_to_keep = work_distribution[-1]
@@ -207,8 +211,8 @@ class DistributedNode:
                         )
 
                 else:
-                    # If not initiator, send signals back to parent for each unit processed
-                    self.send_signals()
+                    # If not initiator, send signals back to parent after processing
+                    pass  # Signals will be sent after all work is done
 
             else:
                 # local_work=0 => send signals if DefIn > 0
