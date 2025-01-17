@@ -44,8 +44,9 @@ class DistributedNode:
         self.last_heartbeat = {}  # dict { node_id: last_heartbeat_timestamp }
         self.heartbeat_lock = threading.Lock()
 
-        # Work power: time per unit, set randomly at node start
-        self.work_power = random.choice([1, 2, 3, 4])  # seconds per unit
+        # Work power: time per unit, set randomly at node start PRODUCTION
+        # self.work_power = random.choice([1, 2, 3, 4])  # seconds per unit
+        self.work_power = 1  # seconds per unit DEBUG
         logging.info(f"[{self.node_id}] Work power set to {self.work_power} seconds per unit of work.")
 
         # Initialize heartbeat monitoring thread
@@ -117,36 +118,8 @@ class DistributedNode:
             work_distribution[i] += 1
         return work_distribution
 
-    # SendSignal => send signals to 'Others' and to Parent, decrement DefIn
+    # SendSignal => send signals to Parent, decrement DefIn
     def send_signals(self):
-        # Send signals to Others
-        while self.DefIn > 0 and self.Others:
-            Oth = self.Others.pop()
-            self.DefIn -= 1  # DefIn decremented by 1 per signal
-            logging.debug(
-                f"[{self.node_id}] (SIGNAL) to {Oth}, DefIn => {self.DefIn}"
-            )
-
-            if Oth in self.neighbors:
-                ip, port = self.neighbors[Oth]
-                try:
-                    with grpc.insecure_channel(f"{ip}:{port}") as channel:
-                        stub = ds_pb2_grpc.DSServiceStub(channel)
-                        time.sleep(self.delay)
-                        sig = ds_pb2.SignalMessage(
-                            sender_id=self.node_id
-                        )
-                        stub.SendSignal(sig)
-                    logging.debug(f"[{self.node_id}] Sent SIGNAL to {Oth}")
-                except Exception as e:
-                    logging.error(
-                        f"[{self.node_id}] Error sending SIGNAL to {Oth}: {e}"
-                    )
-                    # If signal fails to send, re-add to Others and increment DefIn back
-                    self.Others.add(Oth)
-                    self.DefIn += 1
-                    logging.debug(f"[{self.node_id}] (SIGNAL) to {Oth} failed => DefIn => {self.DefIn}")
-
         # Send signal to Parent if applicable
         if self.DefIn > 0 and self.Parent is not None:
             self.DefIn -= 1  # DefIn decremented by 1 per signal
@@ -205,6 +178,82 @@ class DistributedNode:
             else:
                 # If the node is killed or leaving, wait before checking again
                 time.sleep(1)
+
+    #------------------------------------------------
+    # MAIN LOOP
+    #------------------------------------------------
+    def main_loop(self):
+        # Start heartbeat sender thread
+        heartbeat_sender_thread = threading.Thread(target=self.send_heartbeats, daemon=True)
+        heartbeat_sender_thread.start()
+
+        while True:
+            if self.killed or self.leaving:
+                time.sleep(1)
+                continue
+
+            # If we have local work => process 1 unit
+            if self.local_work_amount > 0:
+                logging.info(
+                    f"[{self.node_id}] Doing local work => {self.local_work_amount} left."
+                )
+                time.sleep(self.work_power)  # Sleep work_power seconds per unit
+                self.local_work_amount -= 1
+
+                threshold = 3  # Minimum work left to consider distributing
+
+                # Identify delegation neighbors (children) by excluding the parent
+                delegation_neighbors = [
+                    n for n in self.neighbors if n != self.Parent
+                ]
+
+                # Check if delegation is possible
+                if (
+                    self.local_work_amount > threshold
+                    and len(delegation_neighbors) > 0
+                ):
+                    num_partitions = len(delegation_neighbors) + 1  # Children + self
+                    work_distribution = self.split_work(
+                        self.local_work_amount, num_partitions
+                    )
+                    logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
+
+                    # Assign work to delegation neighbors
+                    for i, neighbor_id in enumerate(delegation_neighbors):
+                        work_to_send = work_distribution[i]
+                        if work_to_send > 0:
+                            self.send_message(neighbor_id, work_to_send)
+
+                    # Keep remaining work with self
+                    work_to_keep = work_distribution[-1]
+                    self.local_work_amount = work_to_keep
+                    logging.debug(
+                        f"[{self.node_id}] Kept {work_to_keep} work units locally."
+                    )
+
+            else:
+                # local_work=0 => send signals if DefIn > 0
+                self.send_signals()
+
+                # If initiator => check for termination
+                if (
+                    self.Init
+                    and (self.DefOut == 0)
+                    and (self.DefIn == 0)
+                    and (self.local_work_amount == 0)
+                ):
+                    logging.info(
+                        f"[{self.node_id}] *** GLOBAL TERMINATION DETECTED ***"
+                    )
+                    self.Init = False
+
+                time.sleep(1)
+    
+
+
+    #------------------------------------------------
+    # HEARTBEAT PART
+    #------------------------------------------------
 
     # Join neighbor
     def join_neighbor(self, neighbor_id, ip, port):
@@ -290,73 +339,3 @@ class DistributedNode:
         # Here, we'll just set leaving=True and let threads exit gracefully
 
         logging.info(f"[{self.node_id}] Successfully left the network.")
-
-
-    # Main loop => do local work, occasionally send messages, signals
-    def main_loop(self):
-        # Start heartbeat sender thread
-        heartbeat_sender_thread = threading.Thread(target=self.send_heartbeats, daemon=True)
-        heartbeat_sender_thread.start()
-
-        while True:
-            if self.killed or self.leaving:
-                time.sleep(1)
-                continue
-
-            # If we have local work => process 1 unit
-            if self.local_work_amount > 0:
-                logging.info(
-                    f"[{self.node_id}] Doing local work => {self.local_work_amount} left."
-                )
-                time.sleep(self.work_power)  # Sleep work_power seconds per unit
-                self.local_work_amount -= 1
-
-                threshold = 3  # Minimum work left to consider distributing
-
-                # Identify delegation neighbors (children) by excluding the parent
-                delegation_neighbors = [
-                    n for n in self.neighbors if n != self.Parent
-                ]
-
-                # Check if delegation is possible
-                if (
-                    self.local_work_amount > threshold
-                    and len(delegation_neighbors) > 0
-                ):
-                    num_partitions = len(delegation_neighbors) + 1  # Children + self
-                    work_distribution = self.split_work(
-                        self.local_work_amount, num_partitions
-                    )
-                    logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
-
-                    # Assign work to delegation neighbors
-                    for i, neighbor_id in enumerate(delegation_neighbors):
-                        work_to_send = work_distribution[i]
-                        if work_to_send > 0:
-                            self.send_message(neighbor_id, work_to_send)
-
-                    # Keep remaining work with self
-                    work_to_keep = work_distribution[-1]
-                    self.local_work_amount = work_to_keep
-                    logging.debug(
-                        f"[{self.node_id}] Kept {work_to_keep} work units locally."
-                    )
-
-            else:
-                # local_work=0 => send signals if DefIn > 0
-                self.send_signals()
-
-                # If initiator => check for termination
-                if (
-                    self.Init
-                    and (self.DefOut == 0)
-                    and (self.DefIn == 0)
-                    and (self.local_work_amount == 0)
-                ):
-                    logging.info(
-                        f"[{self.node_id}] *** GLOBAL TERMINATION DETECTED ***"
-                    )
-                    self.Init = False
-
-                time.sleep(1)
-    
