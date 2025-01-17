@@ -1,3 +1,7 @@
+# main.py
+
+import logging
+from flask import Flask, request, jsonify
 import sys
 import time
 import logging
@@ -65,8 +69,7 @@ def cli_loop(node):
                 print("Usage: join <node_id> <ip> <grpc_port>")
                 continue
             n_id, ip, port = cmd[1], cmd[2], cmd[3]
-            node.neighbors[n_id] = (ip, port)
-            logging.info(f"Manual join: {n_id} -> {ip}:{port}")
+            node.join_neighbor(n_id, ip, port)
             continue
 
         if cmd[0] == "leave":
@@ -74,9 +77,13 @@ def cli_loop(node):
                 print("Usage: leave <node_id>")
                 continue
             n_id = cmd[1]
-            if n_id in node.neighbors:
-                del node.neighbors[n_id]
-                logging.info(f"Manual leave: {n_id}")
+            with node.heartbeat_lock:
+                if n_id in node.neighbors:
+                    del node.neighbors[n_id]
+                    del node.last_heartbeat[n_id]
+                    logging.info(f"Manual leave: {n_id}")
+                else:
+                    logging.warning(f"Manual leave failed: {n_id} not found")
             continue
 
         if cmd[0] == "kill":
@@ -86,6 +93,10 @@ def cli_loop(node):
 
         if cmd[0] == "revive":
             node.killed = False
+            with node.heartbeat_lock:
+                current_time = time.time()
+                for neighbor in node.neighbors:
+                    node.last_heartbeat[neighbor] = current_time
             logging.info("Node revived.")
             continue
 
@@ -143,5 +154,13 @@ if __name__ == "__main__":
 
     t_main = threading.Thread(target=node.main_loop, daemon=True)
     t_main.start()
+
+    # Start heartbeat sender thread
+    t_heartbeat_sender = threading.Thread(target=node.send_heartbeats, daemon=True)
+    t_heartbeat_sender.start()
+
+    # Start heartbeat monitor thread
+    t_heartbeat_monitor = threading.Thread(target=node.heartbeat_monitor, daemon=True)
+    t_heartbeat_monitor.start()
 
     cli_loop(node)

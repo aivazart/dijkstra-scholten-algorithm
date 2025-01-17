@@ -4,6 +4,7 @@ import time
 import logging
 import random
 import grpc
+import threading
 
 import ds_pb2
 import ds_pb2_grpc
@@ -16,6 +17,7 @@ class DistributedNode:
       - local_work_amount
       - work_power: time per unit of work
       - neighbors / gRPC calls
+      - Heartbeat mechanism
     """
 
     def __init__(self, ip, grpc_port, rest_port, node_id=None):
@@ -38,9 +40,19 @@ class DistributedNode:
         self.Parent = None
         self.Init = False
 
+        # Heartbeat variables
+        self.heartbeat_interval = 5  # seconds
+        self.heartbeat_timeout = 15  # seconds
+        self.last_heartbeat = {}  # dict { node_id: last_heartbeat_timestamp }
+        self.heartbeat_lock = threading.Lock()
+
         # Work power: time per unit, set randomly at node start
         self.work_power = random.choice([1, 2, 3, 4])  # seconds per unit
         logging.info(f"[{self.node_id}] Work power set to {self.work_power} seconds per unit of work.")
+
+        # Initialize heartbeat monitoring thread
+        self.monitor_thread = threading.Thread(target=self.heartbeat_monitor, daemon=True)
+        self.monitor_thread.start()
 
     # Initialization
     def init_variables(self):
@@ -59,8 +71,16 @@ class DistributedNode:
         if neighbor_id not in self.neighbors:
             self.neighbors[neighbor_id] = (ip, port)
             logging.info(f"[{self.node_id}] Joined neighbor {neighbor_id} at {ip}:{port}")
+            with self.heartbeat_lock:
+                self.last_heartbeat[neighbor_id] = time.time()
         else:
             logging.debug(f"[{self.node_id}] Neighbor {neighbor_id} already exists.")
+
+    # Record heartbeat reception
+    def record_heartbeat(self, neighbor_id):
+        with self.heartbeat_lock:
+            if neighbor_id in self.neighbors:
+                self.last_heartbeat[neighbor_id] = time.time()
 
     # Start work => set Init=true, with local_work
     def start_work(self, amount):
@@ -103,6 +123,50 @@ class DistributedNode:
             # On failure, decrement DefOut as the message wasn't successfully sent
             self.DefOut -= 1
             logging.debug(f"[{self.node_id}] (MESSAGE) to {j} failed => DefOut={self.DefOut}")
+
+    # SendHeartbeat to all neighbors
+    def send_heartbeats(self):
+        while not self.killed:
+            for neighbor_id in list(self.neighbors.keys()):
+                if self.killed:
+                    break
+                try:
+                    ip, port = self.neighbors[neighbor_id]
+                    with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                        stub = ds_pb2_grpc.DSServiceStub(channel)
+                        req = ds_pb2.HeartbeatRequest(sender_id=self.node_id)
+                        stub.SendHeartbeat(req)
+                    logging.debug(f"[{self.node_id}] Sent HEARTBEAT to {neighbor_id}")
+                except Exception as e:
+                    logging.error(
+                        f"[{self.node_id}] Error sending HEARTBEAT to {neighbor_id}: {e}"
+                    )
+            time.sleep(self.heartbeat_interval)
+
+    # Heartbeat monitor to detect failed nodes
+    def heartbeat_monitor(self):
+        while True:
+            time.sleep(self.heartbeat_interval)
+            current_time = time.time()
+            failed_nodes = []
+            with self.heartbeat_lock:
+                for neighbor_id, last_time in self.last_heartbeat.items():
+                    if current_time - last_time > self.heartbeat_timeout:
+                        failed_nodes.append(neighbor_id)
+
+            for node_id in failed_nodes:
+                logging.warning(f"[{self.node_id}] Detected failed neighbor {node_id}")
+                # Remove the failed node from neighbors
+                with self.heartbeat_lock:
+                    if node_id in self.neighbors:
+                        del self.neighbors[node_id]
+                        del self.last_heartbeat[node_id]
+                # Reassign work if necessary
+                if node_id in self.Others:
+                    self.Others.remove(node_id)
+                # Optionally, redistribute work here
+                # For simplicity, we'll just log the event
+                logging.info(f"[{self.node_id}] Removed {node_id} from neighbors due to failure")
 
     # Split work evenly among neighbors and self
     def split_work(self, total_work, num_partitions):
@@ -178,6 +242,10 @@ class DistributedNode:
 
     # Main loop => do local work, occasionally send messages, signals
     def main_loop(self):
+        # Start heartbeat sender thread
+        heartbeat_sender_thread = threading.Thread(target=self.send_heartbeats, daemon=True)
+        heartbeat_sender_thread.start()
+
         while True:
             if self.killed:
                 time.sleep(1)

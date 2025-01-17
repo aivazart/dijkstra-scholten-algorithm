@@ -5,11 +5,13 @@ import logging
 import ds_pb2
 import ds_pb2_grpc
 
+
 class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
     """
     gRPC service implementation to handle:
       - SendMessage (the "MESSAGE")
       - SendSignal (the "SIGNAL")
+      - SendHeartbeat (the "HEARTBEAT")
     """
 
     def __init__(self, node):
@@ -95,3 +97,18 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
             self.node.Init = False
 
         return ds_pb2.SignalReply(success=True)
+
+    def SendHeartbeat(self, request, context):
+        """
+        Receiving HEARTBEAT from j
+        """
+        sender_id = request.sender_id
+
+        if self.node.killed:
+            return ds_pb2.HeartbeatReply(alive=False)
+
+        # Record the heartbeat reception time
+        self.node.record_heartbeat(sender_id)
+        logging.debug(f"[{self.node.node_id}] Received HEARTBEAT from {sender_id}")
+
+        return ds_pb2.HeartbeatReply(alive=True)
