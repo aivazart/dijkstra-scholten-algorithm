@@ -35,7 +35,12 @@ def serve_rest(node):
 def cli_loop(node):
     print("Enter command (help for assistance):")
     while True:
-        cmd = input("> ").strip().split()
+        try:
+            cmd = input("> ").strip().split()
+        except EOFError:
+            # Handle Ctrl+D gracefully
+            print("\nExiting CLI loop.")
+            break
         if not cmd:
             continue
 
@@ -44,7 +49,7 @@ def cli_loop(node):
             print("  neighbors             - list neighbors")
             print("  start <amount>        - start computation with the given amount of work (initiator)")
             print("  join <id> <ip> <port> - add a neighbor")
-            print("  leave <id>            - remove a neighbor")
+            print("  leave                 - gracefully leave the network")
             print("  kill                  - simulate kill (node does not respond)")
             print("  revive                - revive the node")
             print("  setdelay <sec>        - set delay (seconds)")
@@ -60,30 +65,27 @@ def cli_loop(node):
             if len(cmd) < 2:
                 print("Usage: start <amount>")
                 continue
-            amount = int(cmd[1])
-            node.start_work(amount)
+            try:
+                amount = int(cmd[1])
+                node.start_work(amount)
+            except ValueError:
+                print("Error: <amount> must be an integer.")
             continue
 
         if cmd[0] == "join":
             if len(cmd) < 4:
-                print("Usage: join <node_id> <ip> <grpc_port>")
+                print("Usage: join <node_id> <ip> <port>")
                 continue
             n_id, ip, port = cmd[1], cmd[2], cmd[3]
-            node.join_neighbor(n_id, ip, port)
+            try:
+                node.join_neighbor(n_id, ip, int(port))
+            except ValueError:
+                print("Error: <port> must be an integer.")
             continue
 
         if cmd[0] == "leave":
-            if len(cmd) < 2:
-                print("Usage: leave <node_id>")
-                continue
-            n_id = cmd[1]
-            with node.heartbeat_lock:
-                if n_id in node.neighbors:
-                    del node.neighbors[n_id]
-                    del node.last_heartbeat[n_id]
-                    logging.info(f"Manual leave: {n_id}")
-                else:
-                    logging.warning(f"Manual leave failed: {n_id} not found")
+            # Execute leave locally
+            node.leave()
             continue
 
         if cmd[0] == "kill":
@@ -104,9 +106,12 @@ def cli_loop(node):
             if len(cmd) < 2:
                 print("Usage: setdelay <seconds>")
                 continue
-            d = float(cmd[1])
-            node.delay = d
-            logging.info(f"Delay set to {d} s")
+            try:
+                d = float(cmd[1])
+                node.delay = d
+                logging.info(f"Delay set to {d} s")
+            except ValueError:
+                print("Error: <seconds> must be a number.")
             continue
 
         if cmd[0] == "vars":
@@ -123,7 +128,6 @@ def cli_loop(node):
             break
 
         print("Unknown command. Type 'help'.")
-
 
 if __name__ == "__main__":
     logging.basicConfig(
@@ -154,13 +158,5 @@ if __name__ == "__main__":
 
     t_main = threading.Thread(target=node.main_loop, daemon=True)
     t_main.start()
-
-    # Start heartbeat sender thread
-    t_heartbeat_sender = threading.Thread(target=node.send_heartbeats, daemon=True)
-    t_heartbeat_sender.start()
-
-    # Start heartbeat monitor thread
-    t_heartbeat_monitor = threading.Thread(target=node.heartbeat_monitor, daemon=True)
-    t_heartbeat_monitor.start()
 
     cli_loop(node)

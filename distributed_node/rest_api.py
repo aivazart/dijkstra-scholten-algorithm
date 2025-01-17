@@ -4,7 +4,6 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 global_node = None
 
-
 @app.route("/join", methods=["POST"])
 def join_node():
     if global_node.killed:
@@ -15,22 +14,20 @@ def join_node():
     ip = data["ip"]
     port = data["port"]
 
-    global_node.neighbors[new_node_id] = (ip, port)
+    global_node.join_neighbor(new_node_id, ip, int(port))
     logging.info(f"[{global_node.node_id}] Adding neighbor: {new_node_id} -> {ip}:{port}")
-    return jsonify({"status": "ok"}), 200
 
+    return jsonify({"status": "ok"}), 200
 
 @app.route("/leave", methods=["POST"])
 def leave_node():
-    data = request.json
-    leaving_node_id = data["node_id"]
-    if leaving_node_id in global_node.neighbors:
-        del global_node.neighbors[leaving_node_id]
-        logging.info(f"[{global_node.node_id}] Removing neighbor: {leaving_node_id}")
-        return jsonify({"status": "ok"}), 200
-    else:
-        return jsonify({"status": "fail", "message": "not found"}), 404
+    if global_node.killed:
+        return jsonify({"status": "fail", "message": "Node is killed"}), 400
 
+    global_node.leave()
+    logging.info(f"[{global_node.node_id}] Node has initiated leave.")
+
+    return jsonify({"status": "ok", "message": "Node is leaving the network."}), 200
 
 @app.route("/kill", methods=["POST"])
 def kill_node():
@@ -38,13 +35,11 @@ def kill_node():
     logging.warning(f"[{global_node.node_id}] Node has been KILLED.")
     return jsonify({"status": "ok"}), 200
 
-
 @app.route("/revive", methods=["POST"])
 def revive_node():
     global_node.killed = False
     logging.info(f"[{global_node.node_id}] Node has been REVIVED.")
     return jsonify({"status": "ok"}), 200
-
 
 @app.route("/setDelay", methods=["POST"])
 def set_delay():
@@ -54,14 +49,12 @@ def set_delay():
     logging.info(f"[{global_node.node_id}] Setting delay = {delay} s")
     return jsonify({"status": "ok"}), 200
 
-
 @app.route("/startWork", methods=["POST"])
 def start_work():
     data = request.json
     amount = int(data["amount"])
     global_node.start_work(amount)
     return jsonify({"status": "ok"}), 200
-
 
 def create_app(node):
     global global_node

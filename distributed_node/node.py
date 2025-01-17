@@ -1,5 +1,3 @@
-# distributed_node/node.py
-
 import time
 import logging
 import random
@@ -8,7 +6,6 @@ import threading
 
 import ds_pb2
 import ds_pb2_grpc
-
 
 class DistributedNode:
     """
@@ -29,13 +26,14 @@ class DistributedNode:
         self.neighbors = {}  # dict { node_id: (ip, port) }
         self.delay = 0.0
         self.killed = False
+        self.leaving = False 
 
         # Local work
         self.local_work_amount = 0
 
-        # Distributed System (DS) variables
-        self.DefIn = 0  # Counts incoming messages needing acknowledgment
-        self.DefOut = 0  # Counts outgoing messages needing acknowledgment
+        # DS variables
+        self.DefIn = 0
+        self.DefOut = 0 
         self.Others = set()
         self.Parent = None
         self.Init = False
@@ -65,22 +63,6 @@ class DistributedNode:
         self.Others.clear()
         self.Parent = None
         self.Init = False
-
-    # Join neighbor
-    def join_neighbor(self, neighbor_id, ip, port):
-        if neighbor_id not in self.neighbors:
-            self.neighbors[neighbor_id] = (ip, port)
-            logging.info(f"[{self.node_id}] Joined neighbor {neighbor_id} at {ip}:{port}")
-            with self.heartbeat_lock:
-                self.last_heartbeat[neighbor_id] = time.time()
-        else:
-            logging.debug(f"[{self.node_id}] Neighbor {neighbor_id} already exists.")
-
-    # Record heartbeat reception
-    def record_heartbeat(self, neighbor_id):
-        with self.heartbeat_lock:
-            if neighbor_id in self.neighbors:
-                self.last_heartbeat[neighbor_id] = time.time()
 
     # Start work => set Init=true, with local_work
     def start_work(self, amount):
@@ -124,49 +106,7 @@ class DistributedNode:
             self.DefOut -= 1
             logging.debug(f"[{self.node_id}] (MESSAGE) to {j} failed => DefOut={self.DefOut}")
 
-    # SendHeartbeat to all neighbors
-    def send_heartbeats(self):
-        while not self.killed:
-            for neighbor_id in list(self.neighbors.keys()):
-                if self.killed:
-                    break
-                try:
-                    ip, port = self.neighbors[neighbor_id]
-                    with grpc.insecure_channel(f"{ip}:{port}") as channel:
-                        stub = ds_pb2_grpc.DSServiceStub(channel)
-                        req = ds_pb2.HeartbeatRequest(sender_id=self.node_id)
-                        stub.SendHeartbeat(req)
-                    logging.debug(f"[{self.node_id}] Sent HEARTBEAT to {neighbor_id}")
-                except Exception as e:
-                    logging.error(
-                        f"[{self.node_id}] Error sending HEARTBEAT to {neighbor_id}: {e}"
-                    )
-            time.sleep(self.heartbeat_interval)
 
-    # Heartbeat monitor to detect failed nodes
-    def heartbeat_monitor(self):
-        while True:
-            time.sleep(self.heartbeat_interval)
-            current_time = time.time()
-            failed_nodes = []
-            with self.heartbeat_lock:
-                for neighbor_id, last_time in self.last_heartbeat.items():
-                    if current_time - last_time > self.heartbeat_timeout:
-                        failed_nodes.append(neighbor_id)
-
-            for node_id in failed_nodes:
-                logging.warning(f"[{self.node_id}] Detected failed neighbor {node_id}")
-                # Remove the failed node from neighbors
-                with self.heartbeat_lock:
-                    if node_id in self.neighbors:
-                        del self.neighbors[node_id]
-                        del self.last_heartbeat[node_id]
-                # Reassign work if necessary
-                if node_id in self.Others:
-                    self.Others.remove(node_id)
-                # Optionally, redistribute work here
-                # For simplicity, we'll just log the event
-                logging.info(f"[{self.node_id}] Removed {node_id} from neighbors due to failure")
 
     # Split work evenly among neighbors and self
     def split_work(self, total_work, num_partitions):
@@ -239,6 +179,118 @@ class DistributedNode:
                 logging.debug(
                     f"[{self.node_id}] => Parent set to None (DefIn=0 after signal to parent)"
                 )
+    
+
+    # SendHeartbeat to all neighbors
+    def send_heartbeats(self):
+        while True:
+            if not self.killed and not self.leaving:
+                for neighbor_id in list(self.neighbors.keys()):
+                    try:
+                        ip, port = self.neighbors[neighbor_id]
+                        with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                            stub = ds_pb2_grpc.DSServiceStub(channel)
+                            req = ds_pb2.HeartbeatRequest(
+                                sender_id=self.node_id,
+                                ip=self.ip,
+                                port=self.grpc_port
+                            )
+                            stub.SendHeartbeat(req)
+                        # logging.debug(f"[{self.node_id}] Sent HEARTBEAT to {neighbor_id}")
+                    except Exception as e:
+                        logging.error(
+                            f"[{self.node_id}] Error sending HEARTBEAT to {neighbor_id}: {e}"
+                        )
+                time.sleep(self.heartbeat_interval)
+            else:
+                # If the node is killed or leaving, wait before checking again
+                time.sleep(1)
+
+    # Join neighbor
+    def join_neighbor(self, neighbor_id, ip, port):
+        if neighbor_id not in self.neighbors:
+            self.neighbors[neighbor_id] = (ip, port)
+            logging.info(f"[{self.node_id}] Joined neighbor {neighbor_id} at {ip}:{port}")
+            with self.heartbeat_lock:
+                self.last_heartbeat[neighbor_id] = time.time()
+        else:
+            logging.debug(f"[{self.node_id}] Neighbor {neighbor_id} already exists.")
+
+    # Record heartbeat reception
+    def record_heartbeat(self, neighbor_id):
+        with self.heartbeat_lock:
+            if neighbor_id in self.neighbors:
+                self.last_heartbeat[neighbor_id] = time.time()
+
+    
+    # Heartbeat monitor to detect failed nodes
+    def heartbeat_monitor(self):
+        while True:
+            time.sleep(self.heartbeat_interval)
+            current_time = time.time()
+            failed_nodes = []
+            with self.heartbeat_lock:
+                for neighbor_id, last_time in list(self.last_heartbeat.items()):
+                    if current_time - last_time > self.heartbeat_timeout:
+                        failed_nodes.append(neighbor_id)
+
+            for node_id in failed_nodes:
+                logging.warning(f"[{self.node_id}] Detected failed neighbor {node_id}")
+                with self.heartbeat_lock:
+                    if node_id in self.neighbors:
+                        del self.neighbors[node_id]
+                    if node_id in self.last_heartbeat:
+                        del self.last_heartbeat[node_id]
+                
+                # If the failed node was the parent, handle accordingly without reconnection
+                if node_id == self.Parent:
+                    logging.info(f"[{self.node_id}] Parent {node_id} failed. No automated reconnection.")
+                    self.Parent = None
+                
+                # If the failed node was a child, remove it from Others
+                if node_id in self.Others:
+                    self.Others.remove(node_id)
+                    # Optionally, notify the child to find a new parent if needed
+                    # Since automated reconnection is removed, this step can be omitted
+
+                # Log the event
+                logging.info(f"[{self.node_id}] Removed {node_id} from neighbors due to failure")
+
+    # Method to Handle Leaving the Network
+    def leave(self):
+        """
+        Gracefully leave the network by notifying all neighbors.
+        """
+        if self.leaving:
+            logging.warning(f"[{self.node_id}] Already in the process of leaving.")
+            return
+
+        self.leaving = True
+        logging.info(f"[{self.node_id}] Initiating graceful leave from the network.")
+
+        # Notify all neighbors about leaving
+        for neighbor_id in list(self.neighbors.keys()):
+            ip, port = self.neighbors[neighbor_id]
+            try:
+                with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                    stub = ds_pb2_grpc.DSServiceStub(channel)
+                    req = ds_pb2.LeaveRequest(sender_id=self.node_id)
+                    stub.SendLeave(req)
+                logging.debug(f"[{self.node_id}] Sent LEAVE to {neighbor_id}")
+            except Exception as e:
+                logging.error(f"[{self.node_id}] Error sending LEAVE to {neighbor_id}: {e}")
+
+        # Clear neighbors
+        with self.heartbeat_lock:
+            self.neighbors.clear()
+            self.last_heartbeat.clear()
+
+        # Optionally, stop other threads or perform cleanup
+        # For example, you might want to stop the main loop
+        # Here, we'll just set leaving=True and let threads exit gracefully
+
+        logging.info(f"[{self.node_id}] Successfully left the network.")
+
 
     # Main loop => do local work, occasionally send messages, signals
     def main_loop(self):
@@ -247,7 +299,7 @@ class DistributedNode:
         heartbeat_sender_thread.start()
 
         while True:
-            if self.killed:
+            if self.killed or self.leaving:
                 time.sleep(1)
                 continue
 
@@ -282,7 +334,6 @@ class DistributedNode:
                         work_to_send = work_distribution[i]
                         if work_to_send > 0:
                             self.send_message(neighbor_id, work_to_send)
-                            # Removed duplicate logging here to prevent redundant logs
 
                     # Keep remaining work with self
                     work_to_keep = work_distribution[-1]
@@ -308,3 +359,4 @@ class DistributedNode:
                     self.Init = False
 
                 time.sleep(1)
+    

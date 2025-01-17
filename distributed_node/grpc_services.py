@@ -12,20 +12,13 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
       - SendMessage (the "MESSAGE")
       - SendSignal (the "SIGNAL")
       - SendHeartbeat (the "HEARTBEAT")
+      - SendLeave (for node departure)
     """
 
     def __init__(self, node):
         self.node = node
 
     def SendMessage(self, request, context):
-        """
-        Receiving MESSAGE from j => application request
-
-        If node.DefIn == 0 and not node.Init => node sets Parent=j
-        otherwise => add j into node.Others
-        node.DefIn++
-        plus local_work_amount usage
-        """
         sender_id = request.sender_id
         work_amount = request.work_amount
 
@@ -58,11 +51,6 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         return ds_pb2.MessageReply(accepted=True, message="Message accepted")
 
     def SendSignal(self, request, context):
-        """
-        Receiving SIGNAL => application response
-        => node.DefOut--
-        => if (Init && DefOut=0 && DefIn=0 && local_work_amount=0) => termination
-        """
         sender_id = request.sender_id
 
         if self.node.killed:
@@ -99,16 +87,39 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
         return ds_pb2.SignalReply(success=True)
 
     def SendHeartbeat(self, request, context):
-        """
-        Receiving HEARTBEAT from j
-        """
         sender_id = request.sender_id
+        sender_ip = request.ip
+        sender_port = request.port
 
         if self.node.killed:
             return ds_pb2.HeartbeatReply(alive=False)
 
+        # Check if the sender is already a neighbor
+        if sender_id not in self.node.neighbors:
+            # Add the sender back as a neighbor
+            self.node.join_neighbor(sender_id, sender_ip, sender_port)
+            logging.info(f"[{self.node.node_id}] Added neighbor {sender_id} at {sender_ip}:{sender_port} upon receiving HEARTBEAT")
+
         # Record the heartbeat reception time
         self.node.record_heartbeat(sender_id)
-        logging.debug(f"[{self.node.node_id}] Received HEARTBEAT from {sender_id}")
+        # logging.debug(f"[{self.node.node_id}] Received HEARTBEAT from {sender_id}")
 
         return ds_pb2.HeartbeatReply(alive=True)
+  
+    def SendLeave(self, request, context):
+        sender_id = request.sender_id
+
+        if self.node.killed:
+            return ds_pb2.LeaveReply(success=False, message="Node is killed")
+
+        logging.info(f"[{self.node.node_id}] Received LEAVE notification from {sender_id}")
+
+        # Remove the leaving node from neighbors if present
+        with self.node.heartbeat_lock:
+            if sender_id in self.node.neighbors:
+                del self.node.neighbors[sender_id]
+                del self.node.last_heartbeat[sender_id]
+                logging.info(f"[{self.node.node_id}] Removed neighbor {sender_id} due to leave")
+
+
+        return ds_pb2.LeaveReply(success=True, message="Leave acknowledged")

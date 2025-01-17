@@ -6,10 +6,13 @@ service DSService {
   rpc SendMessage(MessageRequest) returns (MessageReply);
   rpc SendSignal(SignalMessage) returns (SignalReply);
   rpc SendHeartbeat(HeartbeatRequest) returns (HeartbeatReply);
+  rpc SendLeave(LeaveRequest) returns (LeaveReply);
 }
 
 message HeartbeatRequest {
   string sender_id = 1;
+  string ip = 2;
+  int32 port = 3;
 }
 
 message HeartbeatReply {
@@ -32,4 +35,14 @@ message SignalMessage {
 
 message SignalReply {
   bool success = 1;
+}
+
+
+message LeaveRequest {
+  string sender_id = 1;
+}
+
+message LeaveReply {
+  bool success = 1;
+  string message = 2;
 }
