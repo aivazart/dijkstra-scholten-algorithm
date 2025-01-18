@@ -4,17 +4,25 @@ import logging
 from flask import Flask, request, jsonify
 import sys
 import time
-import logging
 import threading
 from concurrent import futures
-
+import argparse
 import grpc
 
 from distributed_node.node import DistributedNode
 from distributed_node.grpc_services import DSServiceServicer
 from distributed_node.rest_api import create_app
+from distributed_node.utils import get_actual_ip
 
 import ds_pb2_grpc
+
+def parse_arguments():
+    parser = argparse.ArgumentParser(description="Distributed Node for Dijkstra-Scholten Algorithm")
+    parser.add_argument("grpc_port", type=int, help="gRPC port to listen on")
+    parser.add_argument("rest_port", type=int, help="REST API port to listen on")
+    parser.add_argument("--ip", type=str, default=None, help="Actual IP address of the node")
+    parser.add_argument("--node_id", type=str, default=None, help="Unique identifier for the node")
+    return parser.parse_args()
 
 
 def serve_grpc(node):
@@ -139,16 +147,16 @@ if __name__ == "__main__":
         ]
     )
 
-    if len(sys.argv) < 3:
-        print("Usage: python main.py <grpc_port> <rest_port> [<node_id>]")
-        sys.exit(1)
+    args = parse_arguments()
 
-    grpc_port = int(sys.argv[1])
-    rest_port = int(sys.argv[2])
-    node_id = sys.argv[3] if len(sys.argv) > 3 else None
+    # Use the provided IP or detect it automatically
+    ip = args.ip if args.ip else get_actual_ip()
+    node_id = args.node_id
 
-    ip = "0.0.0.0"
-    node = DistributedNode(ip, grpc_port, rest_port, node_id=node_id)
+    node = DistributedNode(ip, args.grpc_port, args.rest_port, node_id=node_id)
+
+    # Log the initialized IP and Node ID for verification
+    logging.info(f"[{node.node_id}] Initialized with IP: {node.ip}")
 
     t_grpc = threading.Thread(target=serve_grpc, args=(node,), daemon=True)
     t_grpc.start()

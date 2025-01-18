@@ -1,3 +1,4 @@
+
 import time
 import logging
 import random
@@ -6,6 +7,7 @@ import threading
 
 import ds_pb2
 import ds_pb2_grpc
+from distributed_node.utils import get_actual_ip
 
 class DistributedNode:
     """
@@ -18,10 +20,15 @@ class DistributedNode:
     """
 
     def __init__(self, ip, grpc_port, rest_port, node_id=None):
+        if ip == "0.0.0.0" or ip is None:
+            ip = get_actual_ip()
         self.ip = ip
         self.grpc_port = grpc_port
         self.rest_port = rest_port
         self.node_id = node_id if node_id else f"{ip}:{grpc_port}"
+        logging.debug(
+            f"[{self.node_id}] CURRENT IP ={self.ip}"
+        )
 
         self.neighbors = {}  # dict { node_id: (ip, port) }
         self.delay = 0.0
@@ -111,8 +118,6 @@ class DistributedNode:
             self.DefOut -= 1
             logging.debug(f"[{self.node_id}] (MESSAGE) to {j} failed => DefOut={self.DefOut}")
 
-
-
     # Split work evenly among neighbors and self
     def split_work(self, total_work, num_partitions):
         base = total_work // num_partitions
@@ -166,16 +171,13 @@ class DistributedNode:
                         self.Others.remove(node)
                         self.DefIn -= 1
                         logging.debug(
-                        f"[{self.node_id}] => Removed node from Others Others={node} and DefIn decremented to={self.DefIn}"
-                    )
+                            f"[{self.node_id}] => Removed node from Others Others={node} and DefIn decremented to={self.DefIn}"
+                        )
                 except Exception as e:
                     logging.error(
                         f"[{self.node_id}] Error sending SIGNAL to Others={node}: {e}"
                     )
                     # Optionally, implement retry logic or mark the node as failed
-
-
-    
 
     # SendHeartbeat to all neighbors
     def send_heartbeats(self):
@@ -192,6 +194,7 @@ class DistributedNode:
                                 port=self.grpc_port
                             )
                             stub.SendHeartbeat(req)
+                        # Optionally log successful heartbeats
                         # logging.debug(f"[{self.node_id}] Sent HEARTBEAT to {neighbor_id}")
                     except Exception as e:
                         logging.error(
@@ -271,8 +274,6 @@ class DistributedNode:
                     self.Init = False
 
                 time.sleep(1)
-    
-
 
     #------------------------------------------------
     # HEARTBEAT PART
@@ -294,7 +295,7 @@ class DistributedNode:
             if neighbor_id in self.neighbors:
                 self.last_heartbeat[neighbor_id] = time.time()
 
-    
+
     # Heartbeat monitor to detect failed nodes
     def heartbeat_monitor(self):
         while True:

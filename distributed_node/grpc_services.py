@@ -120,5 +120,4 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
                 del self.node.last_heartbeat[sender_id]
                 logging.info(f"[{self.node.node_id}] Removed neighbor {sender_id} due to leave")
 
-
         return ds_pb2.LeaveReply(success=True, message="Leave acknowledged")
