@@ -49,6 +49,9 @@ class DistributedNode:
         self.work_power = 1  # seconds per unit DEBUG
         logging.info(f"[{self.node_id}] Work power set to {self.work_power} seconds per unit of work.")
 
+        # Flag to prevent multiple work distributions
+        self.has_distributed_work = False
+
         # Initialize heartbeat monitoring thread
         self.monitor_thread = threading.Thread(target=self.heartbeat_monitor, daemon=True)
         self.monitor_thread.start()
@@ -64,6 +67,7 @@ class DistributedNode:
         self.Others.clear()
         self.Parent = None
         self.Init = False
+        self.has_distributed_work = False
 
     # Start work => set Init=true, with local_work
     def start_work(self, amount):
@@ -118,40 +122,55 @@ class DistributedNode:
             work_distribution[i] += 1
         return work_distribution
 
-    # SendSignal => send signals to Parent, decrement DefIn
+    # SendSignal
     def send_signals(self):
-        # Send signal to Parent if applicable
-        if self.DefIn > 0 and self.Parent is not None:
-            self.DefIn -= 1  # DefIn decremented by 1 per signal
-            logging.debug(
-                f"[{self.node_id}] (SIGNAL) to Parent={self.Parent}, DefIn => {self.DefIn}"
-            )
-
-            if self.Parent in self.neighbors:
-                ip, port = self.neighbors[self.Parent]
-                try:
+        # Conditions to send signal to Parent
+        if (len(self.Others) == 0 and self.DefIn == 1 and self.DefOut == 0 and 
+            self.Parent is not None and self.local_work_amount == 0):
+            try:
+                if self.Parent in self.neighbors:
+                    ip, port = self.neighbors[self.Parent]
                     with grpc.insecure_channel(f"{ip}:{port}") as channel:
                         stub = ds_pb2_grpc.DSServiceStub(channel)
-                        time.sleep(self.delay)
                         sig = ds_pb2.SignalMessage(
                             sender_id=self.node_id
                         )
                         stub.SendSignal(sig)
                     logging.debug(f"[{self.node_id}] Sent SIGNAL to Parent={self.Parent}")
+                    # After sending the signal, unset the parent and mark signal as sent
+                    self.Parent = None
+                    self.DefIn -= 1
+                    logging.debug(
+                        f"[{self.node_id}] => Parent set to None (DefOut=0, DefIn=0, Others empty after signal to parent)"
+                    )
+            except Exception as e:
+                logging.error(
+                    f"[{self.node_id}] Error sending SIGNAL to Parent={self.Parent}: {e}"
+                )
+                # If signal fails to send, consider retrying or handling accordingly
+
+        # Conditions to send signals to nodes in Others
+        elif (len(self.Others) > 0 and self.local_work_amount == 0):
+            for node in list(self.Others):
+                try:
+                    if node in self.neighbors:
+                        ip, port = self.neighbors[node]
+                        with grpc.insecure_channel(f"{ip}:{port}") as channel:
+                            stub = ds_pb2_grpc.DSServiceStub(channel)
+                            sig = ds_pb2.SignalMessage(
+                                sender_id=self.node_id
+                            )
+                            stub.SendSignal(sig)
+                        logging.debug(f"[{self.node_id}] Sent SIGNAL to Others={node}")
+                        # After sending the signal, remove the node from Others
+                        self.Others.remove(node)
                 except Exception as e:
                     logging.error(
-                        f"[{self.node_id}] Error sending SIGNAL to Parent={self.Parent}: {e}"
+                        f"[{self.node_id}] Error sending SIGNAL to Others={node}: {e}"
                     )
-                    # If signal fails to send, reassign Parent and increment DefIn back
-                    self.DefIn += 1
-                    logging.debug(f"[{self.node_id}] (SIGNAL) to Parent={self.Parent} failed => DefIn => {self.DefIn}")
+                    # Optionally, implement retry logic or mark the node as failed
 
-            # If DefIn reaches 0 after sending to Parent, unset Parent
-            if self.DefIn == 0:
-                self.Parent = None
-                logging.debug(
-                    f"[{self.node_id}] => Parent set to None (DefIn=0 after signal to parent)"
-                )
+
     
 
     # SendHeartbeat to all neighbors
@@ -200,36 +219,36 @@ class DistributedNode:
                 time.sleep(self.work_power)  # Sleep work_power seconds per unit
                 self.local_work_amount -= 1
 
-                threshold = 3  # Minimum work left to consider distributing
+                # Check if work has already been distributed
+                if not self.has_distributed_work:
+                    # Identify delegation neighbors (children) by excluding the parent
+                    delegation_neighbors = [
+                        n for n in self.neighbors if n != self.Parent
+                    ]
 
-                # Identify delegation neighbors (children) by excluding the parent
-                delegation_neighbors = [
-                    n for n in self.neighbors if n != self.Parent
-                ]
+                    # Check if there are delegation neighbors to distribute work
+                    if len(delegation_neighbors) > 0:
+                        num_partitions = len(delegation_neighbors) + 1  # Children + self
+                        work_distribution = self.split_work(
+                            self.local_work_amount, num_partitions
+                        )
+                        logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
 
-                # Check if delegation is possible
-                if (
-                    self.local_work_amount > threshold
-                    and len(delegation_neighbors) > 0
-                ):
-                    num_partitions = len(delegation_neighbors) + 1  # Children + self
-                    work_distribution = self.split_work(
-                        self.local_work_amount, num_partitions
-                    )
-                    logging.debug(f"[{self.node_id}] Work distribution: {work_distribution}")
+                        # Assign work to delegation neighbors
+                        for i, neighbor_id in enumerate(delegation_neighbors):
+                            work_to_send = work_distribution[i]
+                            if work_to_send > 0:
+                                self.send_message(neighbor_id, work_to_send)
 
-                    # Assign work to delegation neighbors
-                    for i, neighbor_id in enumerate(delegation_neighbors):
-                        work_to_send = work_distribution[i]
-                        if work_to_send > 0:
-                            self.send_message(neighbor_id, work_to_send)
+                        # Keep remaining work with self
+                        work_to_keep = work_distribution[-1]
+                        self.local_work_amount = work_to_keep
+                        logging.debug(
+                            f"[{self.node_id}] Kept {work_to_keep} work units locally."
+                        )
 
-                    # Keep remaining work with self
-                    work_to_keep = work_distribution[-1]
-                    self.local_work_amount = work_to_keep
-                    logging.debug(
-                        f"[{self.node_id}] Kept {work_to_keep} work units locally."
-                    )
+                        # Mark that work has been distributed to prevent further distributions
+                        self.has_distributed_work = True
 
             else:
                 # local_work=0 => send signals if DefIn > 0

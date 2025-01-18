@@ -72,7 +72,6 @@ class DSServiceServicer(ds_pb2_grpc.DSServiceServicer):
                 f"[{self.node.node_id}] SIGNAL arrived but DefOut=0? Ignoring."
             )
 
-        # DefIn remains unchanged here; DefIn is managed by the sender when sending signals
 
         # if (Init && DefOut=0 && DefIn=0 && local_work_amount=0) => termination
         if (
