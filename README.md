@@ -85,7 +85,6 @@ Example: On Node1’s CLI
 On Node2’s CLI
 ```bash
 > join node3 127.0.0.1 50053
-join node4 127.0.0.1 50054
 > join node1 127.0.0.1 50051
 > neighbors
 On Node3’s CLI
