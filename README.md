@@ -67,9 +67,9 @@ The node will launch:
 
 ## 5. Creating a Ring Topology
 Let’s assume three nodes:
-- Node1: python3 main.py 50051 5011 "node1"
-- Node2: python3 main.py 50052 5012 "node2"
-- Node3: python3 main.py 50053 5013 "node3"
+- Node1: ./start_1.sh
+- Node2: ./start_2.sh
+- Node3: ./start_3.sh
 
 Connect them in a ring using CLI commands in each node’s terminal.
 
@@ -101,38 +101,32 @@ Each node also exposes a REST API on its <rest_port>. For instance, node1 is at 
 ### 6.1 Examples of REST calls
 Join (POST to /join):
 ```bash
-curl -X POST http://127.0.0.1:5011/join \
-     -H "Content-Type: application/json" \
-     -d '{"node_id": "node2", "ip": "127.0.0.1", "port": "50052"}'
+./join_1.sh
 ```
 
 Leave (POST to /leave):
 ```bash
-curl -X POST http://127.0.0.1:5011/leave
+./leave_2.sh
 ```
 
 Kill node:
 ```bash
-curl -X POST http://127.0.0.1:5011/kill
+./kill_3.sh
 ```
 
 Revive node:
 ```bash
-curl -X POST http://127.0.0.1:5011/revive
+./revive_3.sh
 ```
 
 Set Delay:
 ```bash
-curl -X POST http://127.0.0.1:5011/setDelay \
-     -H "Content-Type: application/json" \
-     -d '{"delay": 2.0}'
+./delay_5.sh
 ```
 
 Start Work:
 ```bash
-curl -X POST http://127.0.0.1:5011/startWork \
-     -H "Content-Type: application/json" \
-     -d '{"amount": 15}'
+./start_work_1.sh
 ```
 
 ## 7. CLI Commands
