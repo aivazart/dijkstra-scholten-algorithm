@@ -1,4 +1,14 @@
-# README: Termination detection with gRPC, Python, and Dijkstra–Scholten 
+# README: Termination detection with gRPC, Python, and Dijkstra–Scholten
+
+| | |
+| ---- | ---- |
+| **Autor** | Artem Aivazian |
+| **Problem type** | Termination detection |
+| **Algorithm** | Dijkstra-Scholten |
+| **Functionality** | Distributed waiting |
+| **Programming language** | Python |
+| **Communication layer** | gRPC |
+
 
 ## 1. Prerequisites
 
@@ -75,6 +85,7 @@ Example: On Node1’s CLI
 On Node2’s CLI
 ```bash
 > join node3 127.0.0.1 50053
+join node4 127.0.0.1 50054
 > join node1 127.0.0.1 50051
 > neighbors
 On Node3’s CLI
@@ -98,9 +109,7 @@ curl -X POST http://127.0.0.1:5011/join \
 
 Leave (POST to /leave):
 ```bash
-curl -X POST http://127.0.0.1:5011/leave \
-     -H "Content-Type: application/json" \
-     -d '{"node_id": "node3"}'
+curl -X POST http://127.0.0.1:5011/leave
 ```
 
 Kill node:
@@ -142,8 +151,8 @@ Initiates a new DS round with <amount\> units of local work. The node becomes th
 - **join <node_id\> <ip\> <grpc_port\>**
 Manually add a neighbor.
 
-- **leave <node_id\>**
-Remove a neighbor from this node’s adjacency list.
+- **leave**
+Correctly remove node from topology.
 
 - **kill**
 Simulate that this node is “killed” (stops reacting to requests).
@@ -163,7 +172,7 @@ Example usage in Node2’s CLI
 > neighbors
 > start 15
 > join node3 127.0.0.1 50053
-> leave node1
+> leave
 > kill
 > revive
 > setdelay 2

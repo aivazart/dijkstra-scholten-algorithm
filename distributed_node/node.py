@@ -164,6 +164,10 @@ class DistributedNode:
                         logging.debug(f"[{self.node_id}] Sent SIGNAL to Others={node}")
                         # After sending the signal, remove the node from Others
                         self.Others.remove(node)
+                        self.DefIn -= 1
+                        logging.debug(
+                        f"[{self.node_id}] => Removed node from Others Others={node} and DefIn decremented to={self.DefIn}"
+                    )
                 except Exception as e:
                     logging.error(
                         f"[{self.node_id}] Error sending SIGNAL to Others={node}: {e}"
