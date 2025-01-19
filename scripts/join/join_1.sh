@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Node1's REST API endpoint
-NODE1_REST_API="http://192.168.0.201:5011/join"
+NODE1_REST_API="http://192.168.0.102:5011/join"
 
 # Node1's details
 NODE_ID="node1"
-NODE_IP="192.168.0.201"
+NODE_IP="192.168.0.102"
 NODE_GRPC_PORT=50051
 
 # Send join request to Node1
